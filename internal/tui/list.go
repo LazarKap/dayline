@@ -35,8 +35,10 @@ type model struct {
 	undo    [][]int64
 	w, h    int
 	input   textinput.Model
-	mode    string // "", edit, tell, new
+	mode    string // "", edit, tell
 	sending bool
+	form    *form    // the "new item" dialog, when open
+	confirm *confirm // the "drop?" dialog, when open
 }
 
 func newModel(st *store.Store, cfg config.Config, day string) model {
@@ -143,6 +145,25 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.sending, m.err = false, msg.err
 		m.reload()
 	case tea.KeyMsg:
+		if m.confirm != nil {
+			if k := msg.String(); k == "y" || k == "enter" {
+				m.change("drop", m.confirm.id)
+				m.undo = append(m.undo, []int64{m.confirm.id})
+			}
+			m.confirm = nil // any other key keeps the item
+			m.settle()
+			return m, nil
+		}
+		if m.form != nil {
+			if it, done := m.form.update(msg); done {
+				if m.form = nil; it != nil {
+					m.err = m.st.Add([]store.Item{*it}, store.Today())
+					m.reload()
+				}
+				m.settle()
+			}
+			return m, nil
+		}
 		if m.mode != "" {
 			return m.typing(msg)
 		}
@@ -170,7 +191,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case k == "r":
 			m.reload()
 		case k == "n":
-			return m, m.ask("new", "new item > ", "")
+			var goals []string
+			for _, g := range m.v.Goals {
+				goals = append(goals, g.Name)
+			}
+			m.form = newForm(goals)
+			return m, nil
 		case k == "u" && len(m.undo) > 0:
 			m.change("reopen", m.undo[len(m.undo)-1]...)
 			m.undo = m.undo[:len(m.undo)-1]
@@ -179,9 +205,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case it == nil:
 		case k == "enter" || k == " ":
 			m.opened[it.ID] = !m.opened[it.ID]
-		case k == "d" || k == "x":
-			m.change(map[string]string{"d": "done", "x": "drop"}[k], it.ID)
+		case k == "d":
+			m.change("done", it.ID)
 			m.undo = append(m.undo, []int64{it.ID})
+		case k == "x":
+			m.confirm = &confirm{it.ID, it.Title}
 		case k == "f" && it.Kind == "ask":
 			m.change(map[bool]string{true: "unfocus", false: "focus"}[e.tone == "today"], it.ID)
 		case k == "e":
@@ -207,12 +235,6 @@ func (m model) typing(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.mode = ""
 		entries := m.settle()
 		if text == "" {
-			return m, nil
-		}
-		if mode == "new" {
-			m.err = m.st.Add([]store.Item{{Source: "me", Kind: "ask", Title: text, Focus: true}}, store.Today())
-			m.reload()
-			m.settle()
 			return m, nil
 		}
 		if len(entries) == 0 || entries[m.sel].item == nil {
@@ -250,6 +272,12 @@ func hints(pairs ...string) string {
 func (m model) View() string {
 	if m.w == 0 {
 		return ""
+	}
+	if m.form != nil {
+		return lipgloss.Place(m.w, m.h, lipgloss.Center, lipgloss.Center, m.form.view())
+	}
+	if m.confirm != nil {
+		return lipgloss.Place(m.w, m.h, lipgloss.Center, lipgloss.Center, m.confirm.view())
 	}
 	rows, entries := m.build()
 	lw, body := m.leftWidth(), m.h-4

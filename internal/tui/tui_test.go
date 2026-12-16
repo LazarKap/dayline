@@ -64,3 +64,29 @@ func TestWrap(t *testing.T) {
 		t.Fatalf("wrap: %q", got)
 	}
 }
+
+func TestForm(t *testing.T) {
+	f := newForm([]string{"launch"})
+	if _, ok := f.item(); ok || f.err == "" {
+		t.Fatal("a form without a title must not create")
+	}
+	f.title.SetValue(" write the notes ")
+	f.body.SetValue("for Friday")
+	for where, want := range []store.Item{
+		{Source: "me", Kind: "ask", Title: "write the notes", Body: "for Friday", Focus: true},
+		{Source: "me", Kind: "ask", Title: "write the notes", Body: "for Friday"},
+		{Source: "me", Kind: "moved", Title: "write the notes", Body: "for Friday", Goal: "launch"},
+		{Source: "me", Kind: "fyi", Title: "write the notes", Body: "for Friday"},
+	} {
+		f.where = where
+		if places[where].name == "Goal" {
+			if _, ok := f.item(); ok {
+				t.Fatal("Goal without a goal name must not create")
+			}
+			f.goal.SetValue("launch")
+		}
+		if got, ok := f.item(); !ok || got != want {
+			t.Fatalf("%s: got %+v ok=%v", places[where].name, got, ok)
+		}
+	}
+}

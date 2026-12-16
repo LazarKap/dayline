@@ -56,11 +56,11 @@ dayline add < examples/demo.json
 | `tab` | Show or hide Later and FYI together |
 | `d` | Done |
 | `f` | Focus today, or back to Later |
-| `x` | Drop (not doing it) |
+| `x` | Drop (not doing it); asks you to confirm |
 | `u` | Undo the last done or drop |
 | `e` | Edit the title |
 | `c` | Tell the AI what is wrong with this item |
-| `n` | New item, straight into Today |
+| `n` | New item: title, description, and where it sits (Today, Later, a goal, FYI) |
 | `o` | Open the item's link |
 | `r` `q` | Reload, quit (it also reloads every 15 seconds) |
 
