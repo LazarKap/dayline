@@ -1,0 +1,156 @@
+<h1 align="center">dayline</h1>
+
+<p align="center"><b>A daily focus list in your terminal.</b><br>
+Your agent fills it. You tick, and you correct it in your own words.</p>
+
+<p align="center">
+  <img alt="Go" src="https://img.shields.io/badge/Go-1.23+-00ADD8?logo=go&logoColor=white">
+  <img alt="Single binary" src="https://img.shields.io/badge/single-binary-f59e0b">
+  <img alt="Local first" src="https://img.shields.io/badge/local-first-10b981">
+  <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-8b5cf6">
+</p>
+
+<p align="center"><img src="docs/screen.svg" alt="dayline: Today, Goals, Later and FYI on the left, Corrections on the right" width="900"></p>
+
+Work arrives in ten places: chat, pull requests, meetings, wikis, email. Keeping "do I owe anyone
+anything?" in your head is the expensive part. dayline keeps it on one short screen instead.
+
+| | Section | What it holds |
+|---|---|---|
+| 🟥 | **Today** | At most five things you owe today. A focus lasts one day. |
+| 🟦 | **Goals** | One card per goal, when something moved on it. |
+| 🟧 | **Later** | Every other open ask, folded away until you want it. |
+| ⬜ | **FYI** | Things worth knowing that need nothing from you. Folded. |
+| 🟪 | **Corrections** | What you told it was wrong, and what it changed. |
+
+## Install
+
+```sh
+go install github.com/LazarKap/dayline@latest
+```
+
+Or from a clone: `go build -o dayline . && mv dayline ~/.local/bin/`. No C compiler needed.
+
+## First run
+
+Run `dayline`. The first time, a short setup asks two things and then opens the list.
+
+<p align="center"><img src="docs/setup.svg" alt="dayline first-run setup" width="620"></p>
+
+1. **OpenRouter API key** (optional). With a key, a correction you type is applied at once by a model
+   and answered on screen. Without one, nothing leaves your machine and corrections wait for your agent.
+2. **Model**. Any OpenRouter model id; a small, fast one is enough.
+
+Run `dayline setup` to change the answers. To try it with sample data:
+
+```sh
+dayline add < examples/demo.json
+```
+
+## Keys
+
+| Key | Does |
+|---|---|
+| `j` `k` / arrows, `g` `G` | Move |
+| `enter` | Show or hide an item's detail, or a folded section |
+| `tab` | Show or hide Later and FYI together |
+| `d` | Done |
+| `f` | Focus today, or back to Later |
+| `x` | Drop (not doing it) |
+| `u` | Undo the last done or drop |
+| `e` | Edit the title |
+| `c` | Tell the AI what is wrong with this item |
+| `n` | New item, straight into Today |
+| `o` | Open the item's link |
+| `r` `q` | Reload, quit (it also reloads every 15 seconds) |
+
+## How it gets filled
+
+dayline does not connect to Slack or your wiki. The agent you already use does the reading (Claude Code,
+Cursor, a cron script, anything that can run a command) and sends in what it found:
+
+```sh
+dayline add <<'JSON'
+[
+  {"source": "slack", "kind": "ask", "title": "Reply to Sam about the release date",
+   "who": "Sam", "ref": "slack-C123-1700000000", "focus": true,
+   "body": "Sam asked whether Thursday still holds.", "url": "https://example.com/thread"},
+  {"source": "wiki", "kind": "moved", "goal": "launch", "title": "Pricing copy was approved", "ref": "wiki-88"},
+  {"source": "slack", "kind": "fyi", "title": "Office is closed on Friday", "ref": "slack-C9-17"}
+]
+JSON
+```
+
+- `kind` is `ask` (you owe something), `moved` (something changed on a goal) or `fyi`.
+- `focus: true` puts an ask in Today. Keep it to five.
+- `ref` makes the call repeatable: the same `source` and `ref` updates the item and never duplicates it.
+  An item you closed stays closed when it is sent again.
+- An open ask comes back every day, marked with its age, until you close it.
+
+A prompt that works well for the morning run: *"Read my mentions, direct messages and yesterday's notes.
+Send every open ask, anything that moved on my goals, and the rest as fyi to `dayline add`. Put at most
+five asks that are due today in focus."*
+
+## Corrections
+
+Lists drift: the meeting already happened, the review was done in person. Press `c` on the item and say so.
+
+- **With an API key**, the model reads your sentence and the open items, changes what is now wrong
+  (closes, rewords, creates) and answers in the Corrections column. If any change is invalid, none is applied.
+- **Without a key**, the correction is stored as `pending`. Your agent picks it up:
+
+```sh
+dayline corrections pending                 # what you said, as JSON
+echo '{"reply": "Closed it.", "actions": [{"op": "done", "id": 5}],
+       "facts": ["The expense report was sent on Monday."]}' | dayline apply 1
+```
+
+`facts` are lasting statements the correction revealed. An agent that keeps notes for you can save them
+and mark them with `dayline synced ID`; `dayline corrections unsynced` lists the ones it has not saved yet.
+
+## Commands
+
+| Command | What |
+|---|---|
+| `dayline [YYYY-MM-DD]` | Open the list, today or another day |
+| `dayline setup` | Run the setup again |
+| `dayline add` | Items as a JSON array on stdin |
+| `dayline day [YYYY-MM-DD]` | The whole day as JSON |
+| `dayline done｜drop｜reopen｜focus｜unfocus ID...` | Change items |
+| `dayline correct ID TEXT` | Same as `c` in the list |
+| `dayline corrections [pending｜unsynced]` | Corrections as JSON |
+| `dayline apply ID` | Apply a pending correction; `{reply, actions, facts}` on stdin |
+| `dayline synced ID...` | Mark corrections whose facts were saved |
+
+An action is `{"op": "done"｜"drop"｜"reopen"｜"focus"｜"unfocus", "id": N}`,
+`{"op": "update", "id": N, "fields": {"title"｜"body"｜"goal"｜"who"｜"url"｜"kind": ...}}` or
+`{"op": "create", "fields": {"kind": ..., "title": ...}}`.
+
+## Where things live
+
+| What | Where | Override |
+|---|---|---|
+| Config (API key, model), readable only by you | `~/.config/dayline/config.json` | `XDG_CONFIG_HOME`, `OPENROUTER_API_KEY`, `DAYLINE_MODEL` |
+| Data, one SQLite file | `~/.local/share/dayline/dayline.db` | `XDG_DATA_HOME`, `DAYLINE_DB` |
+
+## Privacy
+
+Everything is local. The only network call is the correction step, and only when you gave a key: it sends
+the corrected item and the titles of your open items to OpenRouter and the model you chose. If your list
+holds things that must not leave your machine, skip the key and let your own agent apply corrections.
+
+## Not built yet
+
+Built-in collectors for chat, wikis and meeting notes; promises and "waiting on"; an MCP server; an
+evening shutdown. Today the agent does the collecting.
+
+## Development
+
+```sh
+go test ./...
+go build -o dayline .
+```
+
+Built with [Bubble Tea](https://github.com/charmbracelet/bubbletea),
+[Lip Gloss](https://github.com/charmbracelet/lipgloss) and
+[modernc.org/sqlite](https://pkg.go.dev/modernc.org/sqlite). MIT licensed.

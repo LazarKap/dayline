@@ -1,0 +1,15 @@
+[
+  {"source": "slack", "kind": "ask", "title": "Reply to Sam about the release date", "who": "Sam", "ref": "demo-1", "focus": true,
+   "body": "Sam asked in #launch whether Thursday still holds. You said you would confirm today.", "url": "https://example.com/slack/launch/123"},
+  {"source": "github", "kind": "ask", "title": "Review pull request #42: retry on timeout", "who": "Priya", "goal": "reliability", "ref": "demo-2", "focus": true,
+   "url": "https://example.com/pulls/42"},
+  {"source": "calendar", "kind": "ask", "title": "Write three questions for tomorrow's design review", "ref": "demo-3", "focus": true},
+  {"source": "notes", "kind": "ask", "title": "Renew the staging certificate", "goal": "reliability", "ref": "demo-4"},
+  {"source": "email", "kind": "ask", "title": "Send the expense report", "ref": "demo-5"},
+  {"source": "wiki", "kind": "moved", "goal": "launch", "title": "Pricing page copy was approved", "who": "Dana", "ref": "demo-6"},
+  {"source": "slack", "kind": "moved", "goal": "launch", "title": "Legal signed off on the terms", "who": "Omar", "ref": "demo-7"},
+  {"source": "github", "kind": "moved", "goal": "reliability", "title": "Error budget alert was merged", "who": "Priya", "ref": "demo-8",
+   "body": "The alert pages when more than 2% of the monthly budget burns in an hour."},
+  {"source": "slack", "kind": "fyi", "title": "Office is closed on Friday", "ref": "demo-9"},
+  {"source": "wiki", "kind": "fyi", "title": "The onboarding guide has a new section on access", "ref": "demo-10"}
+]

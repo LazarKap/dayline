@@ -1,0 +1,376 @@
+package main
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	_ "modernc.org/sqlite"
+)
+
+type Item struct {
+	ID       int64  `json:"id,omitempty"`
+	Day      string `json:"day,omitempty"`
+	Source   string `json:"source"`
+	Kind     string `json:"kind"` // ask | moved | fyi
+	Goal     string `json:"goal,omitempty"`
+	Title    string `json:"title"`
+	Body     string `json:"body,omitempty"`
+	Who      string `json:"who,omitempty"`
+	URL      string `json:"url,omitempty"`
+	Ref      string `json:"ref,omitempty"`
+	State    string `json:"state,omitempty"`
+	FocusDay string `json:"focus_day,omitempty"`
+	Focus    bool   `json:"focus,omitempty"` // input only: put it in today's focus
+}
+
+// Action is one change to the list; the TUI, the AI and agents all go through it.
+type Action struct {
+	Op     string         `json:"op"` // done drop reopen focus unfocus update create
+	ID     int64          `json:"id,omitempty"`
+	Fields map[string]any `json:"fields,omitempty"`
+}
+
+type Correction struct {
+	ID        int64    `json:"id"`
+	ItemID    int64    `json:"item_id"`
+	ItemTitle string   `json:"item_title"`
+	ItemGoal  string   `json:"item_goal,omitempty"`
+	Text      string   `json:"text"`
+	Status    string   `json:"status"` // pending | applied | failed
+	Reply     string   `json:"reply,omitempty"`
+	Actions   []string `json:"actions"`
+	Facts     []string `json:"facts"`
+	By        string   `json:"by,omitempty"`
+}
+
+type Goal struct {
+	Name  string `json:"goal"`
+	Items []Item `json:"items"`
+}
+
+type View struct {
+	Day         string       `json:"day"`
+	Today       []Item       `json:"today"`
+	Goals       []Goal       `json:"goals"`
+	Later       []Item       `json:"later"`
+	FYI         []Item       `json:"fyi"`
+	Closed      int          `json:"closed"`
+	Corrections []Correction `json:"corrections"`
+}
+
+// Reply is what the AI, or an agent, sends back for a correction.
+type Reply struct {
+	Reply   string   `json:"reply"`
+	Actions []Action `json:"actions"`
+	Facts   []string `json:"facts"`
+	By      string   `json:"by,omitempty"`
+}
+
+type aiFunc func(payload any) (Reply, error)
+
+type querier interface {
+	Exec(string, ...any) (sql.Result, error)
+	Query(string, ...any) (*sql.Rows, error)
+	QueryRow(string, ...any) *sql.Row
+}
+
+type Store struct{ db *sql.DB }
+
+const schema = `
+create table if not exists items(
+	id integer primary key, day text not null, source text not null,
+	kind text not null check(kind in ('ask','moved','fyi')),
+	goal text, title text not null, body text, who text, url text, ref text,
+	state text not null default 'open' check(state in ('open','done','dropped')),
+	created_at text not null default current_timestamp, focus_day text, unique(source, ref));
+create table if not exists corrections(
+	id integer primary key, item_id integer not null references items(id), text text not null,
+	status text not null default 'pending' check(status in ('pending','applied','failed')),
+	reply text, actions text, facts text, by text, synced integer not null default 0,
+	created_at text not null default current_timestamp, applied_at text);`
+
+func Open(path string) (*Store, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec("pragma busy_timeout=5000;" + schema); err != nil {
+		return nil, err
+	}
+	return &Store{db}, nil
+}
+
+func (s *Store) tx(f func(*sql.Tx) error) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	if err := f(tx); err != nil {
+		tx.Rollback()
+		return err
+	}
+	return tx.Commit()
+}
+
+var kinds = map[string]bool{"ask": true, "moved": true, "fyi": true}
+
+// upsert: a re-sent item (same source and ref) keeps its first day and its state; text is refreshed.
+func upsert(q querier, items []Item, today string) error {
+	for _, it := range items {
+		if !kinds[it.Kind] || it.Title == "" || it.Source == "" {
+			return fmt.Errorf("bad item (need source, title, kind ask|moved|fyi): %+v", it)
+		}
+		day, focus := it.Day, ""
+		if day == "" {
+			day = today
+		}
+		if it.Focus {
+			focus = today
+		}
+		_, err := q.Exec(`insert into items(day, source, kind, goal, title, body, who, url, ref, focus_day)
+			values(?,?,?,nullif(?,''),?,nullif(?,''),nullif(?,''),nullif(?,''),nullif(?,''),nullif(?,''))
+			on conflict(source, ref) do update set kind=excluded.kind, goal=excluded.goal, title=excluded.title,
+			body=excluded.body, who=excluded.who, url=excluded.url, focus_day=coalesce(excluded.focus_day, focus_day)`,
+			day, it.Source, it.Kind, it.Goal, it.Title, it.Body, it.Who, it.URL, it.Ref, focus)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+const cols = `id, day, source, kind, coalesce(goal,''), title, coalesce(body,''), coalesce(who,''),
+	coalesce(url,''), coalesce(ref,''), state, coalesce(focus_day,'')`
+
+func items(q querier, where string, args ...any) ([]Item, error) {
+	rows, err := q.Query("select "+cols+" from items where "+where+" order by goal is null, goal, day, id", args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Item{}
+	for rows.Next() {
+		var it Item
+		if err := rows.Scan(&it.ID, &it.Day, &it.Source, &it.Kind, &it.Goal, &it.Title, &it.Body, &it.Who,
+			&it.URL, &it.Ref, &it.State, &it.FocusDay); err != nil {
+			return nil, err
+		}
+		out = append(out, it)
+	}
+	return out, rows.Err()
+}
+
+var editable = []string{"kind", "goal", "title", "body", "who", "url"}
+
+func act(q querier, actions []Action, today string) ([]string, error) {
+	done := []string{}
+	for _, a := range actions {
+		if a.Op == "create" {
+			var it Item
+			b, _ := json.Marshal(a.Fields)
+			if err := json.Unmarshal(b, &it); err != nil {
+				return nil, fmt.Errorf("bad create: %v", err)
+			}
+			if it.Source == "" {
+				it.Source = "correction"
+			}
+			if err := upsert(q, []Item{it}, today); err != nil {
+				return nil, err
+			}
+			done = append(done, "created: "+it.Title)
+			continue
+		}
+		var title string
+		if err := q.QueryRow("select title from items where id=?", a.ID).Scan(&title); err != nil {
+			return nil, fmt.Errorf("no item %d", a.ID)
+		}
+		var err error
+		switch a.Op {
+		case "done", "drop", "reopen":
+			state := map[string]string{"done": "done", "drop": "dropped", "reopen": "open"}[a.Op]
+			_, err = q.Exec("update items set state=? where id=?", state, a.ID)
+		case "focus":
+			_, err = q.Exec("update items set focus_day=? where id=?", today, a.ID)
+		case "unfocus":
+			_, err = q.Exec("update items set focus_day=null where id=?", a.ID)
+		case "update":
+			var sets []string
+			var args []any
+			for _, k := range editable {
+				if v, ok := a.Fields[k]; ok {
+					if k == "kind" && !kinds[fmt.Sprint(v)] {
+						return nil, fmt.Errorf("bad kind: %v", v)
+					}
+					sets, args = append(sets, k+"=?"), append(args, v)
+				}
+			}
+			if len(sets) == 0 {
+				return nil, fmt.Errorf("update #%d changes nothing", a.ID)
+			}
+			_, err = q.Exec("update items set "+strings.Join(sets, ", ")+" where id=?", append(args, a.ID)...)
+		default:
+			return nil, fmt.Errorf("unknown op: %q", a.Op)
+		}
+		if err != nil {
+			return nil, err
+		}
+		done = append(done, fmt.Sprintf("%s #%d: %s", a.Op, a.ID, title))
+	}
+	return done, nil
+}
+
+func (s *Store) Add(list []Item, today string) error {
+	return s.tx(func(tx *sql.Tx) error { return upsert(tx, list, today) })
+}
+
+func (s *Store) Act(actions []Action, today string) (done []string, err error) {
+	err = s.tx(func(tx *sql.Tx) error { done, err = act(tx, actions, today); return err })
+	return
+}
+
+// Day is the screen: focus items, one group per goal, the folded rest, recent corrections.
+func (s *Store) Day(day string) (v View, err error) {
+	v.Day = day
+	if v.Today, err = items(s.db, "state='open' and kind='ask' and focus_day=?", day); err != nil {
+		return
+	}
+	if v.Later, err = items(s.db, "state='open' and kind='ask' and day<=? and coalesce(focus_day,'')<>?", day, day); err != nil {
+		return
+	}
+	if v.FYI, err = items(s.db, "state='open' and kind='fyi' and day=?", day); err != nil {
+		return
+	}
+	moved, err := items(s.db, "state='open' and kind='moved' and day=?", day)
+	if err != nil {
+		return
+	}
+	v.Goals = []Goal{}
+	for _, it := range moved {
+		name := it.Goal
+		if name == "" {
+			name = "other"
+		}
+		if n := len(v.Goals); n == 0 || v.Goals[n-1].Name != name {
+			v.Goals = append(v.Goals, Goal{Name: name})
+		}
+		g := &v.Goals[len(v.Goals)-1]
+		g.Items = append(g.Items, it)
+	}
+	if err = s.db.QueryRow("select count(*) from items where state<>'open'").Scan(&v.Closed); err != nil {
+		return
+	}
+	v.Corrections, err = s.Corrections("", "order by c.id desc limit 30")
+	return
+}
+
+// Corrections lists them; filter is "", "pending" or "unsynced" (applied, facts not yet saved by an agent).
+func (s *Store) Corrections(filter, tail string) ([]Correction, error) {
+	where := ""
+	switch filter {
+	case "pending":
+		where = "where c.status='pending'"
+	case "unsynced":
+		where = "where c.status='applied' and c.synced=0"
+	}
+	if tail == "" {
+		tail = "order by c.id"
+	}
+	rows, err := s.db.Query(`select c.id, c.item_id, i.title, coalesce(i.goal,''), c.text, c.status, coalesce(c.reply,''),
+		coalesce(c.actions,'[]'), coalesce(c.facts,'[]'), coalesce(c.by,'')
+		from corrections c join items i on i.id=c.item_id ` + where + " " + tail)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Correction{}
+	for rows.Next() {
+		var c Correction
+		var actions, facts string
+		if err := rows.Scan(&c.ID, &c.ItemID, &c.ItemTitle, &c.ItemGoal, &c.Text, &c.Status, &c.Reply, &actions, &facts, &c.By); err != nil {
+			return nil, err
+		}
+		json.Unmarshal([]byte(actions), &c.Actions)
+		json.Unmarshal([]byte(facts), &c.Facts)
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// Resolve applies a correction's actions and records the answer; nothing changes if any action is bad.
+func (s *Store) Resolve(id int64, r Reply, today string) error {
+	return s.tx(func(tx *sql.Tx) error {
+		done, err := act(tx, r.Actions, today)
+		if err != nil {
+			return err
+		}
+		if r.Facts == nil {
+			r.Facts = []string{}
+		}
+		if r.By == "" {
+			r.By = "agent"
+		}
+		a, _ := json.Marshal(done)
+		f, _ := json.Marshal(r.Facts)
+		res, err := tx.Exec(`update corrections set status='applied', reply=?, actions=?, facts=?, by=?,
+			applied_at=current_timestamp where id=?`, r.Reply, string(a), string(f), r.By, id)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return fmt.Errorf("no correction %d", id)
+		}
+		return nil
+	})
+}
+
+// Correct stores what the person said. With an AI it is applied at once; without, it waits for an agent.
+func (s *Store) Correct(itemID int64, text, today string, ai aiFunc) (Correction, error) {
+	text = strings.TrimSpace(text)
+	found, err := items(s.db, "id=?", itemID)
+	if err != nil || len(found) == 0 || text == "" {
+		return Correction{}, errors.New("need an existing item and a text")
+	}
+	res, err := s.db.Exec("insert into corrections(item_id, text) values(?,?)", itemID, text)
+	if err != nil {
+		return Correction{}, err
+	}
+	id, _ := res.LastInsertId()
+	if ai != nil {
+		open, _ := items(s.db, "state='open' and day<=?", today)
+		slim := []map[string]any{}
+		for _, it := range open {
+			slim = append(slim, map[string]any{"id": it.ID, "kind": it.Kind, "goal": it.Goal, "title": it.Title, "day": it.Day, "focus_day": it.FocusDay})
+		}
+		r, err := ai(map[string]any{"today": today, "corrected_item": found[0], "correction": text, "open_items": slim})
+		if err == nil {
+			r.By = "ai"
+			err = s.Resolve(id, r, today)
+		}
+		if err != nil { // the correction is kept, and an agent can still apply it
+			s.db.Exec("update corrections set status='failed', reply=? where id=?", "AI step failed: "+err.Error(), id)
+		}
+	}
+	list, err := s.Corrections("", fmt.Sprintf("where c.id=%d", id))
+	if err != nil || len(list) == 0 {
+		return Correction{}, fmt.Errorf("correction %d not found: %v", id, err)
+	}
+	return list[0], nil
+}
+
+func (s *Store) Synced(ids []int64) error {
+	for _, id := range ids {
+		if _, err := s.db.Exec("update corrections set synced=1 where id=?", id); err != nil {
+			return err
+		}
+	}
+	return nil
+}

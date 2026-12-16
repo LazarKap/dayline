@@ -1,0 +1,60 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+)
+
+const prompt = `You keep one person's daily work list accurate. They corrected one item in their own words.
+Reply with JSON only: {"reply": str, "actions": [..], "facts": [str]}.
+- reply: one or two short sentences to the person. Say what you understood, then what you changed.
+- actions: changes to the list. Each is {"op": "done"|"drop"|"reopen"|"focus"|"unfocus", "id": int},
+  {"op": "update", "id": int, "fields": {"title"|"body"|"goal"|"who"|"kind": ..}} or
+  {"op": "create", "fields": {"kind": "ask"|"moved"|"fyi", "title": str, "goal"?: str, "body"?: str}}.
+  Use only ids from open_items. Also fix other open items that the correction makes wrong.
+  When an occasion has passed but the work may still be owed, reword the item instead of closing it.
+- facts: lasting facts worth keeping in their notes, each a full sentence that stands alone; [] if none.
+If the correction is unclear, change nothing and ask one question in reply.`
+
+// openRouter returns nil without a key: corrections then wait for an agent.
+func openRouter(cfg Config) aiFunc {
+	if cfg.APIKey == "" {
+		return nil
+	}
+	return func(payload any) (r Reply, err error) {
+		user, _ := json.Marshal(payload)
+		body, _ := json.Marshal(map[string]any{"model": cfg.Model, "temperature": 0, "messages": []map[string]string{
+			{"role": "system", "content": prompt}, {"role": "user", "content": string(user)}}})
+		req, _ := http.NewRequest("POST", "https://openrouter.ai/api/v1/chat/completions", bytes.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+cfg.APIKey)
+		req.Header.Set("Content-Type", "application/json")
+		res, err := (&http.Client{Timeout: 60 * time.Second}).Do(req)
+		if err != nil {
+			return r, err
+		}
+		defer res.Body.Close()
+		raw, _ := io.ReadAll(res.Body)
+		if res.StatusCode != 200 {
+			return r, fmt.Errorf("openrouter %d: %.200s", res.StatusCode, raw)
+		}
+		var out struct {
+			Choices []struct {
+				Message struct{ Content string } `json:"message"`
+			} `json:"choices"`
+		}
+		if err := json.Unmarshal(raw, &out); err != nil || len(out.Choices) == 0 {
+			return r, fmt.Errorf("openrouter: no answer in %.200s", raw)
+		}
+		text := out.Choices[0].Message.Content // models wrap JSON in prose or fences: take the outer braces
+		i, j := strings.Index(text, "{"), strings.LastIndex(text, "}")
+		if i < 0 || j < i {
+			return r, fmt.Errorf("the model did not answer with JSON: %.200s", text)
+		}
+		return r, json.Unmarshal([]byte(text[i:j+1]), &r)
+	}
+}
