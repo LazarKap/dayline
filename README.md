@@ -26,10 +26,10 @@ anything?" in your head is the expensive part. dayline keeps it on one short scr
 ## Install
 
 ```sh
-go install github.com/LazarKap/dayline@latest
+go install github.com/LazarKap/dayline/cmd/dayline@latest
 ```
 
-Or from a clone: `go build -o dayline . && mv dayline ~/.local/bin/`. No C compiler needed.
+Or from a clone: `make install` (puts `dayline` in `$(go env GOPATH)/bin`). No C compiler needed.
 
 ## First run
 
@@ -147,9 +147,20 @@ evening shutdown. Today the agent does the collecting.
 ## Development
 
 ```sh
-go test ./...
-go build -o dayline .
+make test      # go vet and go test
+make build     # ./dayline
 ```
+
+| Path | What |
+|---|---|
+| `cmd/dayline` | The entry point |
+| `internal/cli` | Command line: the list for people, JSON commands for agents |
+| `internal/tui` | The list (`list.go`, `layout.go`, `styles.go`) and the first-run setup (`wizard.go`) |
+| `internal/store` | SQLite: items, corrections and the actions that change them |
+| `internal/ai` | The correction step on OpenRouter |
+| `internal/config` | Config file and paths |
+| `examples/` | Sample items |
+| `docs/` | README screenshots |
 
 Built with [Bubble Tea](https://github.com/charmbracelet/bubbletea),
 [Lip Gloss](https://github.com/charmbracelet/lipgloss) and

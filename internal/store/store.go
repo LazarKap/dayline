@@ -1,4 +1,5 @@
-package main
+// Package store is the SQLite file behind dayline: items, corrections and the actions that change them.
+package store
 
 import (
 	"database/sql"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	_ "modernc.org/sqlite"
 )
@@ -71,7 +73,8 @@ type Reply struct {
 	By      string   `json:"by,omitempty"`
 }
 
-type aiFunc func(payload any) (Reply, error)
+// AIFunc turns a correction into changes; nil means none is configured.
+type AIFunc func(payload any) (Reply, error)
 
 type querier interface {
 	Exec(string, ...any) (sql.Result, error)
@@ -333,7 +336,7 @@ func (s *Store) Resolve(id int64, r Reply, today string) error {
 }
 
 // Correct stores what the person said. With an AI it is applied at once; without, it waits for an agent.
-func (s *Store) Correct(itemID int64, text, today string, ai aiFunc) (Correction, error) {
+func (s *Store) Correct(itemID int64, text, today string, ai AIFunc) (Correction, error) {
 	text = strings.TrimSpace(text)
 	found, err := items(s.db, "id=?", itemID)
 	if err != nil || len(found) == 0 || text == "" {
@@ -374,3 +377,6 @@ func (s *Store) Synced(ids []int64) error {
 	}
 	return nil
 }
+
+// Today is the local date as YYYY-MM-DD.
+func Today() string { return time.Now().Format("2006-01-02") }

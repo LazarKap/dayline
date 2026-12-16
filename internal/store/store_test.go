@@ -1,12 +1,10 @@
-package main
+package store
 
 import (
 	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/charmbracelet/x/ansi"
 )
 
 func titles(list []Item) string {
@@ -17,7 +15,7 @@ func titles(list []Item) string {
 	return strings.Join(t, "|")
 }
 
-func TestStoreAndScreen(t *testing.T) {
+func TestStore(t *testing.T) {
 	st, err := Open(filepath.Join(t.TempDir(), "t.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -42,27 +40,6 @@ func TestStoreAndScreen(t *testing.T) {
 	if titles(v.Today) != "sync tonight!|read RFC before the sync" || titles(v.Later) != "old chore" ||
 		len(v.Goals) != 1 || titles(v.Goals[0].Items) != "first|second" || titles(v.FYI) != "a note" {
 		t.Fatalf("day view: %+v", v)
-	}
-
-	m := newModel(st, Config{}, d)
-	m.w, m.h = 100, 40
-	m.settle()
-	rows, entries := m.build()
-	var text []string
-	for _, r := range rows {
-		text = append(text, ansi.Strip(r.text))
-	}
-	screen := strings.Join(text, "\n")
-	for _, want := range []string{"TODAY", "sync tonight!", "▸ detail", "1 hosting", "second", "· first", "LATER  1  ▸ show"} {
-		if !strings.Contains(screen, want) {
-			t.Errorf("screen lacks %q:\n%s", want, screen)
-		}
-	}
-	if strings.Contains(screen, "old chore") || strings.Contains(screen, "a note") || strings.Contains(screen, "the detail") {
-		t.Errorf("folded or closed text is showing:\n%s", screen)
-	}
-	if len(entries) != 5 { // two focus cards, one goal card, two folded headings
-		t.Errorf("entries: %d", len(entries))
 	}
 
 	fake := func(any) (Reply, error) {
@@ -102,17 +79,5 @@ func TestStoreAndScreen(t *testing.T) {
 	}
 	if _, err := st.Correct(999, "x", d, nil); err == nil {
 		t.Fatal("a correction on a missing item must fail")
-	}
-}
-
-func TestWrap(t *testing.T) {
-	got := strings.Join(wrap("one two three https://example.com/a-very-long-link-that-does-not-fit", 12), "|")
-	for _, l := range strings.Split(got, "|") {
-		if len(l) > 12 {
-			t.Fatalf("line too long: %q in %q", l, got)
-		}
-	}
-	if !strings.HasPrefix(got, "one two|three|") {
-		t.Fatalf("wrap: %q", got)
 	}
 }

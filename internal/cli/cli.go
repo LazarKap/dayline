@@ -1,5 +1,5 @@
-// dayline: a daily focus list in the terminal. An agent fills it, you tick and correct it.
-package main
+// Package cli is the command line: the list for people, JSON commands for agents.
+package cli
 
 import (
 	"encoding/json"
@@ -10,7 +10,10 @@ import (
 	"strconv"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
+	"github.com/LazarKap/dayline/internal/ai"
+	"github.com/LazarKap/dayline/internal/config"
+	"github.com/LazarKap/dayline/internal/store"
+	"github.com/LazarKap/dayline/internal/tui"
 )
 
 const usage = `dayline — a daily focus list in the terminal
@@ -29,13 +32,6 @@ For agents and scripts (JSON on stdin/stdout):
   dayline synced ID...          mark corrections whose facts you saved in your own notes
 
 Environment: DAYLINE_DB, OPENROUTER_API_KEY, DAYLINE_MODEL, XDG_CONFIG_HOME, XDG_DATA_HOME.`
-
-func main() {
-	if err := run(os.Args[1:]); err != nil {
-		fmt.Fprintln(os.Stderr, "dayline:", err)
-		os.Exit(1)
-	}
-}
 
 func ids(args []string) ([]int64, error) {
 	var out []int64
@@ -61,7 +57,8 @@ func printJSON(v any) error {
 
 var isDay = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 
-func run(args []string) error {
+// Run executes one command line; no arguments opens the list.
+func Run(args []string) error {
 	cmd := ""
 	if len(args) > 0 {
 		cmd, args = args[0], args[1:]
@@ -71,44 +68,43 @@ func run(args []string) error {
 		fmt.Println(usage)
 		return nil
 	case "setup":
-		_, _, err := runWizard()
+		_, _, err := tui.RunWizard()
 		return err
 	}
-	cfg, found := loadConfig()
+	cfg, found := config.Load()
 	if cmd == "" || isDay.MatchString(cmd) {
 		if !found {
-			if _, ok, err := runWizard(); err != nil || !ok {
+			if _, ok, err := tui.RunWizard(); err != nil || !ok {
 				return err
 			}
-			cfg, _ = loadConfig()
+			cfg, _ = config.Load()
 		}
-		st, err := Open(dbPath())
+		st, err := store.Open(config.DBPath())
 		if err != nil {
 			return err
 		}
 		day := cmd
 		if day == "" {
-			day = today()
+			day = store.Today()
 		}
-		_, err = tea.NewProgram(newModel(st, cfg, day), tea.WithAltScreen()).Run()
-		return err
+		return tui.Run(st, cfg, day)
 	}
-	st, err := Open(dbPath())
+	st, err := store.Open(config.DBPath())
 	if err != nil {
 		return err
 	}
 	switch cmd {
 	case "add":
-		var list []Item
+		var list []store.Item
 		if err := json.NewDecoder(os.Stdin).Decode(&list); err != nil {
 			return fmt.Errorf("stdin is not a JSON array of items: %v", err)
 		}
-		if err := st.Add(list, today()); err != nil {
+		if err := st.Add(list, store.Today()); err != nil {
 			return err
 		}
 		fmt.Printf("%d item(s) stored\n", len(list))
 	case "day":
-		day := today()
+		day := store.Today()
 		if len(args) > 0 {
 			day = args[0]
 		}
@@ -122,11 +118,11 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		var actions []Action
+		var actions []store.Action
 		for _, id := range list {
-			actions = append(actions, Action{Op: cmd, ID: id})
+			actions = append(actions, store.Action{Op: cmd, ID: id})
 		}
-		done, err := st.Act(actions, today())
+		done, err := st.Act(actions, store.Today())
 		if err != nil {
 			return err
 		}
@@ -139,7 +135,7 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		c, err := st.Correct(list[0], strings.Join(args[1:], " "), today(), openRouter(cfg))
+		c, err := st.Correct(list[0], strings.Join(args[1:], " "), store.Today(), ai.OpenRouter(cfg))
 		if err != nil {
 			return err
 		}
@@ -159,11 +155,11 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		var r Reply
+		var r store.Reply
 		if err := json.NewDecoder(os.Stdin).Decode(&r); err != nil {
 			return fmt.Errorf("stdin is not {reply, actions, facts}: %v", err)
 		}
-		if err := st.Resolve(list[0], r, today()); err != nil {
+		if err := st.Resolve(list[0], r, store.Today()); err != nil {
 			return err
 		}
 		fmt.Println("applied")

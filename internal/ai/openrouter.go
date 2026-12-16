@@ -1,4 +1,5 @@
-package main
+// Package ai applies a correction with a model on OpenRouter.
+package ai
 
 import (
 	"bytes"
@@ -8,6 +9,9 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/LazarKap/dayline/internal/config"
+	"github.com/LazarKap/dayline/internal/store"
 )
 
 const prompt = `You keep one person's daily work list accurate. They corrected one item in their own words.
@@ -21,12 +25,12 @@ Reply with JSON only: {"reply": str, "actions": [..], "facts": [str]}.
 - facts: lasting facts worth keeping in their notes, each a full sentence that stands alone; [] if none.
 If the correction is unclear, change nothing and ask one question in reply.`
 
-// openRouter returns nil without a key: corrections then wait for an agent.
-func openRouter(cfg Config) aiFunc {
+// OpenRouter returns nil without a key: corrections then wait for an agent.
+func OpenRouter(cfg config.Config) store.AIFunc {
 	if cfg.APIKey == "" {
 		return nil
 	}
-	return func(payload any) (r Reply, err error) {
+	return func(payload any) (r store.Reply, err error) {
 		user, _ := json.Marshal(payload)
 		body, _ := json.Marshal(map[string]any{"model": cfg.Model, "temperature": 0, "messages": []map[string]string{
 			{"role": "system", "content": prompt}, {"role": "user", "content": string(user)}}})
