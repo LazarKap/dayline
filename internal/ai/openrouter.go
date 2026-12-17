@@ -18,8 +18,10 @@ const prompt = `You keep one person's daily work list accurate. They corrected o
 Reply with JSON only: {"reply": str, "actions": [..], "facts": [str]}.
 - reply: one or two short sentences to the person. Say what you understood, then what you changed.
 - actions: changes to the list. Each is {"op": "done"|"drop"|"reopen"|"focus"|"unfocus", "id": int},
-  {"op": "update", "id": int, "fields": {"title"|"body"|"goal"|"who"|"kind": ..}} or
+  {"op": "update", "id": int, "fields": {"title"|"body"|"goal"|"who"|"kind"|"due"|"promised": ..}} or
   {"op": "create", "fields": {"kind": "ask"|"moved"|"fyi", "title": str, "goal"?: str, "body"?: str}}.
+  "due" is a YYYY-MM-DD date ("" clears it): the item moves into the day's focus by itself from that day.
+  "promised": true marks something the person owes to someone. Never invent a due date.
   Use only ids from open_items. Also fix other open items that the correction makes wrong.
   When an occasion has passed but the work may still be owed, reword the item instead of closing it.
 - facts: lasting facts worth keeping in their notes, each a full sentence that stands alone; [] if none.

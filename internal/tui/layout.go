@@ -61,6 +61,16 @@ func (m model) build() ([]row, []entry) {
 		if age := int(b.Sub(a).Hours() / 24); age > 0 {
 			meta = append(meta, fg("later").Render(fmt.Sprintf("%dd old", age)))
 		}
+		if due, err := time.Parse("2006-01-02", it.Due); err == nil {
+			switch left := int(due.Sub(b).Hours() / 24); {
+			case left < 0:
+				meta = append(meta, fg("today").Bold(true).Render(fmt.Sprintf("overdue %dd", -left)))
+			case left == 0:
+				meta = append(meta, fg("today").Bold(true).Render("due today"))
+			default:
+				meta = append(meta, fg("promised").Render("due "+due.Format("Mon 2 Jan")))
+			}
+		}
 		if it.Body != "" || it.URL != "" {
 			mark := "▸"
 			if m.opened[it.ID] {
@@ -125,7 +135,7 @@ func (m model) build() ([]row, []entry) {
 	for _, sec := range []struct {
 		key, title string
 		items      []store.Item
-	}{{"later", "LATER", m.v.Later}, {"fyi", "FYI", m.v.FYI}} {
+	}{{"promised", "PROMISED", m.v.Promised}, {"later", "LATER", m.v.Later}, {"fyi", "FYI", m.v.FYI}} {
 		if heading(sec.key, sec.title, len(sec.items)) {
 			for _, it := range sec.items {
 				card(it, sec.key, nil)

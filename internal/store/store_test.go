@@ -85,3 +85,39 @@ func TestStore(t *testing.T) {
 		t.Fatal("a correction on a missing item must fail")
 	}
 }
+
+func TestPromised(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := "2026-01-02"
+	if err := st.Add([]Item{
+		{Source: "s", Kind: "ask", Title: "undated", Ref: "a", Promised: true},
+		{Source: "s", Kind: "ask", Title: "dated", Ref: "b", Promised: true, Due: "2026-01-04"},
+		{Source: "s", Kind: "ask", Title: "chore", Ref: "c"}}, d); err != nil {
+		t.Fatal(err)
+	}
+	if st.Add([]Item{{Source: "s", Kind: "ask", Title: "x", Due: "soon"}}, d) == nil {
+		t.Fatal("a due date that is not a date must be refused")
+	}
+	v, _ := st.Day(d)
+	if titles(v.Promised) != "dated|undated" || titles(v.Later) != "chore" || len(v.Today) != 0 {
+		t.Fatalf("before the due date: %+v", v)
+	}
+	if v, _ = st.Day("2026-01-05"); titles(v.Today) != "dated" || titles(v.Promised) != "undated" {
+		t.Fatalf("on and after the due date it sits in Today: %+v", v)
+	}
+	if err := st.Add([]Item{{Source: "s", Kind: "ask", Title: "dated", Ref: "b"}}, d); err != nil { // re-sent bare: keeps both
+		t.Fatal(err)
+	}
+	if _, err := st.Act([]Action{{Op: "update", ID: 1, Fields: map[string]any{"due": "2026-01-03", "promised": false, "who": ""}}}, d); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ = st.Day(d); titles(v.Promised) != "dated" || titles(v.Later) != "undated|chore" || v.Later[0].Due != "2026-01-03" {
+		t.Fatalf("after the edit: %+v", v)
+	}
+	if _, err := st.Act([]Action{{Op: "update", ID: 1, Fields: map[string]any{"due": "friday"}}}, d); err == nil {
+		t.Fatal("an update with a bad due date must fail")
+	}
+}

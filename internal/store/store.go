@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -27,7 +28,9 @@ type Item struct {
 	Ref      string `json:"ref,omitempty"`
 	State    string `json:"state,omitempty"`
 	FocusDay string `json:"focus_day,omitempty"`
-	Focus    bool   `json:"focus,omitempty"` // input only: put it in today's focus
+	Due      string `json:"due,omitempty"`      // YYYY-MM-DD: from that day on it sits in Today by itself
+	Promised bool   `json:"promised,omitempty"` // owed to someone: waits under Promised instead of Later
+	Focus    bool   `json:"focus,omitempty"`    // input only: put it in today's focus
 }
 
 // Action is one change to the list; the TUI, the AI and agents all go through it.
@@ -59,6 +62,7 @@ type View struct {
 	Day         string       `json:"day"`
 	Today       []Item       `json:"today"`
 	Goals       []Goal       `json:"goals"`
+	Promised    []Item       `json:"promised"`
 	Later       []Item       `json:"later"`
 	FYI         []Item       `json:"fyi"`
 	Closed      int          `json:"closed"`
@@ -90,7 +94,8 @@ create table if not exists items(
 	kind text not null check(kind in ('ask','moved','fyi')),
 	goal text, title text not null, body text, who text, url text, ref text,
 	state text not null default 'open' check(state in ('open','done','dropped')),
-	created_at text not null default current_timestamp, focus_day text, unique(source, ref));
+	created_at text not null default current_timestamp, focus_day text, due text,
+	promised integer not null default 0, unique(source, ref));
 create table if not exists corrections(
 	id integer primary key, item_id integer not null references items(id), text text not null,
 	status text not null default 'pending' check(status in ('pending','applied','failed')),
@@ -109,6 +114,9 @@ func Open(path string) (*Store, error) {
 	if _, err := db.Exec("pragma busy_timeout=5000;" + schema); err != nil {
 		return nil, err
 	}
+	for _, col := range []string{"due text", "promised integer not null default 0"} {
+		db.Exec("alter table items add column " + col) // a file from before these columns gains them; otherwise it fails, harmlessly
+	}
 	return &Store{db}, nil
 }
 
@@ -126,11 +134,19 @@ func (s *Store) tx(f func(*sql.Tx) error) error {
 
 var kinds = map[string]bool{"ask": true, "moved": true, "fyi": true}
 
+func badDue(due string) bool {
+	_, err := time.Parse("2006-01-02", due)
+	return due != "" && err != nil
+}
+
 // upsert: a re-sent item (same source and ref) keeps its first day and its state; text is refreshed.
 func upsert(q querier, items []Item, today string) error {
 	for _, it := range items {
 		if !kinds[it.Kind] || it.Title == "" || it.Source == "" {
 			return fmt.Errorf("bad item (need source, title, kind ask|moved|fyi): %+v", it)
+		}
+		if badDue(it.Due) {
+			return fmt.Errorf("bad due date %q (need YYYY-MM-DD)", it.Due)
 		}
 		day, focus := it.Day, ""
 		if day == "" {
@@ -139,11 +155,12 @@ func upsert(q querier, items []Item, today string) error {
 		if it.Focus {
 			focus = today
 		}
-		_, err := q.Exec(`insert into items(day, source, kind, goal, title, body, who, url, ref, focus_day)
-			values(?,?,?,nullif(?,''),?,nullif(?,''),nullif(?,''),nullif(?,''),nullif(?,''),nullif(?,''))
+		_, err := q.Exec(`insert into items(day, source, kind, goal, title, body, who, url, ref, focus_day, due, promised)
+			values(?,?,?,nullif(?,''),?,nullif(?,''),nullif(?,''),nullif(?,''),nullif(?,''),nullif(?,''),nullif(?,''),?)
 			on conflict(source, ref) do update set kind=excluded.kind, goal=excluded.goal, title=excluded.title,
-			body=excluded.body, who=excluded.who, url=excluded.url, focus_day=coalesce(excluded.focus_day, focus_day)`,
-			day, it.Source, it.Kind, it.Goal, it.Title, it.Body, it.Who, it.URL, it.Ref, focus)
+			body=excluded.body, who=excluded.who, url=excluded.url, focus_day=coalesce(excluded.focus_day, focus_day),
+			due=coalesce(excluded.due, due), promised=max(promised, excluded.promised)`,
+			day, it.Source, it.Kind, it.Goal, it.Title, it.Body, it.Who, it.URL, it.Ref, focus, it.Due, it.Promised)
 		if err != nil {
 			return err
 		}
@@ -152,7 +169,7 @@ func upsert(q querier, items []Item, today string) error {
 }
 
 const cols = `id, day, source, kind, coalesce(goal,''), title, coalesce(body,''), coalesce(who,''),
-	coalesce(url,''), coalesce(ref,''), state, coalesce(focus_day,'')`
+	coalesce(url,''), coalesce(ref,''), state, coalesce(focus_day,''), coalesce(due,''), promised`
 
 func items(q querier, where string, args ...any) ([]Item, error) {
 	rows, err := q.Query("select "+cols+" from items where "+where+" order by goal is null, goal, day, id", args...)
@@ -164,7 +181,7 @@ func items(q querier, where string, args ...any) ([]Item, error) {
 	for rows.Next() {
 		var it Item
 		if err := rows.Scan(&it.ID, &it.Day, &it.Source, &it.Kind, &it.Goal, &it.Title, &it.Body, &it.Who,
-			&it.URL, &it.Ref, &it.State, &it.FocusDay); err != nil {
+			&it.URL, &it.Ref, &it.State, &it.FocusDay, &it.Due, &it.Promised); err != nil {
 			return nil, err
 		}
 		out = append(out, it)
@@ -172,7 +189,7 @@ func items(q querier, where string, args ...any) ([]Item, error) {
 	return out, rows.Err()
 }
 
-var editable = []string{"kind", "goal", "title", "body", "who", "url"}
+var editable = []string{"kind", "goal", "title", "body", "who", "url", "due", "promised"}
 
 func act(q querier, actions []Action, today string) ([]string, error) {
 	done := []string{}
@@ -213,6 +230,14 @@ func act(q querier, actions []Action, today string) ([]string, error) {
 					if k == "kind" && !kinds[fmt.Sprint(v)] {
 						return nil, fmt.Errorf("bad kind: %v", v)
 					}
+					if k == "due" && badDue(fmt.Sprint(v)) {
+						return nil, fmt.Errorf("bad due date %q (need YYYY-MM-DD)", v)
+					}
+					if k == "promised" {
+						v = v == true
+					} else if v == "" && k != "title" {
+						v = nil // an emptied field is stored as no value
+					}
 					sets, args = append(sets, k+"=?"), append(args, v)
 				}
 			}
@@ -242,14 +267,28 @@ func (s *Store) Act(actions []Action, today string) (done []string, err error) {
 
 // Day is the screen: focus items, one group per goal, the folded rest, recent corrections.
 // Everything open stays until it is closed: items from earlier days carry over, and only the focus expires.
+// An ask is in Today when it is in that day's focus or its due date has come.
 func (s *Store) Day(day string) (v View, err error) {
-	v.Day = day
-	if v.Today, err = items(s.db, "state='open' and kind='ask' and focus_day=?", day); err != nil {
+	const inToday = "(coalesce(focus_day,'')=? or (coalesce(due,'')<>'' and due<=?))"
+	v.Day, v.Promised, v.Later = day, []Item{}, []Item{}
+	if v.Today, err = items(s.db, "state='open' and kind='ask' and "+inToday, day, day); err != nil {
 		return
 	}
-	if v.Later, err = items(s.db, "state='open' and kind='ask' and day<=? and coalesce(focus_day,'')<>?", day, day); err != nil {
+	rest, err := items(s.db, "state='open' and kind='ask' and day<=? and not "+inToday, day, day, day)
+	if err != nil {
 		return
 	}
+	for _, it := range rest {
+		if it.Promised {
+			v.Promised = append(v.Promised, it)
+		} else {
+			v.Later = append(v.Later, it)
+		}
+	}
+	sort.SliceStable(v.Promised, func(i, j int) bool { // soonest due first, undated last
+		a, b := v.Promised[i].Due, v.Promised[j].Due
+		return a != "" && (b == "" || a < b)
+	})
 	if v.FYI, err = items(s.db, "state='open' and kind='fyi' and day<=?", day); err != nil {
 		return
 	}
@@ -352,7 +391,7 @@ func (s *Store) Correct(itemID int64, text, today string, ai AIFunc) (Correction
 		open, _ := items(s.db, "state='open' and day<=?", today)
 		slim := []map[string]any{}
 		for _, it := range open {
-			slim = append(slim, map[string]any{"id": it.ID, "kind": it.Kind, "goal": it.Goal, "title": it.Title, "day": it.Day, "focus_day": it.FocusDay})
+			slim = append(slim, map[string]any{"id": it.ID, "kind": it.Kind, "goal": it.Goal, "title": it.Title, "day": it.Day, "focus_day": it.FocusDay, "due": it.Due, "promised": it.Promised})
 		}
 		r, err := ai(map[string]any{"today": today, "corrected_item": found[0], "correction": text, "open_items": slim})
 		if err == nil {

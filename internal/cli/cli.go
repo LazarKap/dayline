@@ -22,9 +22,10 @@ const usage = `dayline — a daily focus list in the terminal
   dayline setup                 run the setup again (API key, model)
 
 For agents and scripts (JSON on stdin/stdout):
-  dayline add                   stdin: [{source, kind, title, body?, who?, url?, ref?, goal?, day?, focus?}]
+  dayline add                   stdin: [{source, kind, title, body?, who?, url?, ref?, goal?, day?, focus?, promised?, due?}]
                                 kind: ask | moved | fyi. Same (source, ref) updates, never duplicates.
-  dayline day [YYYY-MM-DD]      the day as JSON: today, goals, later, fyi, corrections
+                                promised: owed to someone. due: YYYY-MM-DD, moves it into Today on that day.
+  dayline day [YYYY-MM-DD]      the day as JSON: today, goals, promised, later, fyi, corrections
   dayline done|drop|reopen|focus|unfocus ID...
   dayline correct ID TEXT       same as pressing c on an item
   dayline corrections [pending|unsynced]

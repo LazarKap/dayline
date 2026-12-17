@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"os/exec"
 	"runtime"
@@ -35,16 +36,16 @@ type model struct {
 	undo    [][]int64
 	w, h    int
 	input   textinput.Model
-	mode    string // "", edit, tell
+	mode    string // "", tell
 	sending bool
-	form    *form    // the "new item" dialog, when open
+	form    *form    // the "new item" and "edit item" dialog, when open
 	confirm *confirm // the "drop?" dialog, when open
 }
 
 func newModel(st *store.Store, cfg config.Config, day string) model {
 	in := textinput.New()
 	in.CharLimit = 500
-	m := model{st: st, cfg: cfg, day: day, fold: map[string]bool{"later": true, "fyi": true}, opened: map[int64]bool{}, input: in}
+	m := model{st: st, cfg: cfg, day: day, fold: map[string]bool{"promised": true, "later": true, "fyi": true}, opened: map[int64]bool{}, input: in}
 	m.reload()
 	return m
 }
@@ -116,6 +117,19 @@ func (m *model) change(op string, ids ...int64) {
 	m.reload()
 }
 
+// save stores what the form holds: a new item, or every editable field of an existing one.
+func (m *model) save(it store.Item) {
+	if it.ID == 0 {
+		m.err = m.st.Add([]store.Item{it}, store.Today())
+	} else {
+		_, m.err = m.st.Act([]store.Action{
+			{Op: "update", ID: it.ID, Fields: map[string]any{"title": it.Title, "body": it.Body, "kind": it.Kind,
+				"goal": it.Goal, "who": it.Who, "due": it.Due, "promised": it.Promised}},
+			{Op: map[bool]string{true: "focus", false: "unfocus"}[it.Focus], ID: it.ID}}, store.Today())
+	}
+	m.reload()
+}
+
 func (m *model) ask(mode, prompt, value string) tea.Cmd {
 	m.mode = mode
 	m.input.Prompt = fg("corr").Bold(true).Render(prompt)
@@ -157,8 +171,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.form != nil {
 			if it, done := m.form.update(msg); done {
 				if m.form = nil; it != nil {
-					m.err = m.st.Add([]store.Item{*it}, store.Today())
-					m.reload()
+					m.save(*it)
 				}
 				m.settle()
 			}
@@ -187,15 +200,18 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.sel = len(entries) - 1
 		case k == "tab":
 			open := m.fold["later"]
-			m.fold["later"], m.fold["fyi"] = !open, !open
+			m.fold["promised"], m.fold["later"], m.fold["fyi"] = !open, !open, !open
 		case k == "r":
 			m.reload()
-		case k == "n":
+		case k == "n" || (k == "e" && it != nil):
 			var goals []string
 			for _, g := range m.v.Goals {
 				goals = append(goals, g.Name)
 			}
-			m.form = newForm(goals)
+			if k == "n" {
+				it = nil
+			}
+			m.form = newForm(goals, store.Today(), it)
 			return m, nil
 		case k == "u" && len(m.undo) > 0:
 			m.change("reopen", m.undo[len(m.undo)-1]...)
@@ -212,8 +228,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.confirm = &confirm{it.ID, it.Title}
 		case k == "f" && it.Kind == "ask":
 			m.change(map[bool]string{true: "unfocus", false: "focus"}[e.tone == "today"], it.ID)
-		case k == "e":
-			return m, m.ask("edit", "title > ", it.Title)
+			if e.tone == "today" && it.Due != "" && it.Due <= m.v.Day {
+				m.err = errors.New("It is due, so it stays in Today. Press e to change the date.")
+			}
 		case k == "c" && !m.sending:
 			return m, m.ask("tell", "tell the AI > ", "")
 		case k == "o" && it.URL != "":
@@ -241,10 +258,6 @@ func (m model) typing(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		it := entries[m.sel].item
-		if mode == "edit" && text != it.Title {
-			_, m.err = m.st.Act([]store.Action{{Op: "update", ID: it.ID, Fields: map[string]any{"title": text}}}, store.Today())
-			m.reload()
-		}
 		if mode == "tell" {
 			m.sending = true
 			st, id, ai := m.st, it.ID, ai.OpenRouter(m.cfg)
@@ -312,7 +325,7 @@ func (m model) View() string {
 	if len(entries) > 0 && entries[m.sel].item != nil {
 		e, focus := entries[m.sel], []string{}
 		if e.item.Kind == "ask" {
-			focus = []string{"f", map[bool]string{true: "later", false: "focus today"}[e.tone == "today"]}
+			focus = []string{"f", map[bool]string{true: "not today", false: "focus today"}[e.tone == "today"]}
 		}
 		foot = hints(append(append([]string{"d", "done"}, focus...), "x", "drop", "c", "tell the AI", "e", "edit",
 			"enter", "detail", "o", "open", "n", "new", "u", "undo", "tab", "all", "q", "quit")...)

@@ -27,6 +27,8 @@ func TestScreen(t *testing.T) {
 		{Source: "s", Kind: "ask", Title: "sync tonight", Ref: "a", Focus: true, Body: "the detail"},
 		{Source: "s", Kind: "ask", Title: "read RFC before the sync", Ref: "b", Focus: true},
 		{Source: "s", Kind: "ask", Title: "old chore", Ref: "c", Day: "2026-01-01"},
+		{Source: "s", Kind: "ask", Title: "owed to Sam", Ref: "p", Promised: true, Due: "2026-01-09"},
+		{Source: "s", Kind: "ask", Title: "due now", Ref: "q", Promised: true, Due: "2026-01-02"},
 		{Source: "s", Kind: "moved", Goal: "1 hosting", Title: "first", Ref: "m1"},
 		{Source: "s", Kind: "moved", Goal: "1 hosting", Title: "second", Ref: "m2"},
 		{Source: "s", Kind: "fyi", Title: "a note", Ref: "f"}}, d))
@@ -40,15 +42,16 @@ func TestScreen(t *testing.T) {
 		text = append(text, ansi.Strip(r.text))
 	}
 	screen := strings.Join(text, "\n")
-	for _, want := range []string{"TODAY", "sync tonight!", "▸ detail", "1 hosting", "second", "· first", "LATER  1  ▸ show"} {
+	for _, want := range []string{"TODAY", "sync tonight!", "▸ detail", "1 hosting", "second", "· first", "LATER  1  ▸ show",
+		"PROMISED  1  ▸ show", "due now", "due today"} {
 		if !strings.Contains(screen, want) {
 			t.Errorf("screen lacks %q:\n%s", want, screen)
 		}
 	}
-	if strings.Contains(screen, "old chore") || strings.Contains(screen, "a note") || strings.Contains(screen, "the detail") {
+	if strings.Contains(screen, "old chore") || strings.Contains(screen, "owed to Sam") || strings.Contains(screen, "a note") || strings.Contains(screen, "the detail") {
 		t.Errorf("folded or closed text is showing:\n%s", screen)
 	}
-	if len(entries) != 5 { // two focus cards, one goal card, two folded headings
+	if len(entries) != 7 { // three cards in Today, one goal card, three folded headings
 		t.Errorf("entries: %d", len(entries))
 	}
 }
@@ -66,27 +69,48 @@ func TestWrap(t *testing.T) {
 }
 
 func TestForm(t *testing.T) {
-	f := newForm([]string{"launch"})
+	f := newForm([]string{"launch"}, "2026-01-02", nil) // a Friday
 	if _, ok := f.item(); ok || f.err == "" {
 		t.Fatal("a form without a title must not create")
 	}
-	f.title.SetValue(" write the notes ")
-	f.body.SetValue("for Friday")
-	for where, want := range []store.Item{
-		{Source: "me", Kind: "ask", Title: "write the notes", Body: "for Friday", Focus: true},
-		{Source: "me", Kind: "ask", Title: "write the notes", Body: "for Friday"},
-		{Source: "me", Kind: "moved", Title: "write the notes", Body: "for Friday", Goal: "launch"},
-		{Source: "me", Kind: "fyi", Title: "write the notes", Body: "for Friday"},
-	} {
+	f.in[fTitle].SetValue(" write the notes ")
+	f.in[fBody].SetValue("for Friday")
+	f.in[fWho].SetValue("Sam")
+	f.in[fDue].SetValue("mon")
+	base := store.Item{Source: "me", Kind: "ask", Title: "write the notes", Body: "for Friday", Who: "Sam", Due: "2026-01-05"}
+	today, promised, goal, fyi := base, base, base, base
+	today.Focus, promised.Promised = true, true
+	goal.Kind, goal.Goal, goal.Who, goal.Due = "moved", "launch", "", ""
+	fyi.Kind, fyi.Who, fyi.Due = "fyi", "", ""
+	for where, want := range []store.Item{today, promised, base, goal, fyi} {
 		f.where = where
 		if places[where].name == "Goal" {
 			if _, ok := f.item(); ok {
 				t.Fatal("Goal without a goal name must not create")
 			}
-			f.goal.SetValue("launch")
+			f.in[fGoal].SetValue("launch")
 		}
 		if got, ok := f.item(); !ok || got != want {
 			t.Fatalf("%s: got %+v ok=%v", places[where].name, got, ok)
 		}
+	}
+	f.where = 1
+	f.in[fDue].SetValue("next year")
+	if _, ok := f.item(); ok || f.field != fDue {
+		t.Fatal("a due date that cannot be read must not save")
+	}
+	for in, want := range map[string]string{"": "", "2026-02-01": "2026-02-01", "today": "2026-01-02", "tomorrow": "2026-01-03",
+		"+10": "2026-01-12", "fri": "2026-01-09", "Sunday": "2026-01-04"} {
+		if got, err := parseDue(in, "2026-01-02"); err != nil || got != want {
+			t.Errorf("parseDue(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	// editing: the form opens on the item's own place and keeps what it does not show
+	e := newForm(nil, "2026-01-02", &store.Item{ID: 7, Kind: "ask", Title: "review", Goal: "launch", Who: "Jo", Promised: true})
+	e.in[fDue].SetValue("+1")
+	got, ok := e.item()
+	if want := (store.Item{ID: 7, Source: "me", Kind: "ask", Title: "review", Goal: "launch", Who: "Jo", Due: "2026-01-03", Promised: true}); !ok ||
+		places[e.where].name != "Promised" || got != want {
+		t.Fatalf("edit: %s %+v ok=%v", places[e.where].name, got, ok)
 	}
 }

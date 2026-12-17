@@ -1,7 +1,10 @@
 package tui
 
 import (
+	"errors"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
@@ -10,9 +13,10 @@ import (
 	"github.com/LazarKap/dayline/internal/store"
 )
 
-// places are where a new item can sit; the tone colours the choice.
+// places are where an item can sit; the tone colours the choice.
 var places = []struct{ name, tone, hint string }{
 	{"Today", "today", "in focus today"},
+	{"Promised", "promised", "owed to someone, not now"},
 	{"Later", "later", "an open ask, folded away"},
 	{"Goal", "goals", "something that moved on a goal"},
 	{"FYI", "fyi", "worth knowing, nothing owed"},
@@ -23,86 +27,150 @@ const (
 	fBody
 	fWhere
 	fGoal
+	fWho
+	fDue
+	nFields
 )
 
-// form is the "new item" dialog: title, description, where it sits, and a goal name when it sits under Goals.
+var labels = [nFields]string{"Title", "Description", "Where it sits", "Goal", "Owed to", "Due"}
+
+// form is the "new item" and "edit item" dialog. Which fields it has depends on where the item sits.
 type form struct {
-	title, body, goal textinput.Model
-	where, field      int
-	err               string
+	id           int64 // 0: a new item
+	in           [nFields]textinput.Model
+	where, field int
+	promised     bool   // the edited item is a promise, kept when it moves into Today
+	goal         string // the edited ask's goal tag, kept as it is
+	today, err   string
 }
 
-func newForm(goals []string) *form {
-	in := func(placeholder string) textinput.Model {
-		t := textinput.New()
-		t.Prompt, t.Placeholder, t.CharLimit, t.Width = "", placeholder, 500, 54
-		return t
+func newForm(goals []string, today string, it *store.Item) *form {
+	f := &form{today: today}
+	for i, placeholder := range [nFields]string{"What needs doing", "Optional: detail, a link, who asked", "", "Goal name",
+		"Optional: who you owe it to", "Optional: 2026-03-14, fri, tomorrow, +3"} {
+		f.in[i] = textinput.New()
+		f.in[i].Prompt, f.in[i].Placeholder, f.in[i].CharLimit, f.in[i].Width = "", placeholder, 500, 54
 	}
-	f := &form{title: in("What needs doing"), body: in("Optional: detail, a link, who asked"), goal: in("Goal name")}
 	if len(goals) > 0 {
-		f.goal.Placeholder = "e.g. " + strings.Join(goals, ", ")
+		f.in[fGoal].Placeholder = "e.g. " + strings.Join(goals, ", ")
+	}
+	if it != nil {
+		f.id, f.promised = it.ID, it.Promised
+		for i, v := range [nFields]string{it.Title, it.Body, "", "", it.Who, it.Due} {
+			f.in[i].SetValue(v)
+		}
+		place := map[bool]string{true: "Promised", false: "Later"}[it.Promised]
+		switch {
+		case it.Kind == "moved":
+			place = "Goal"
+			f.in[fGoal].SetValue(it.Goal)
+		case it.Kind == "fyi":
+			place = "FYI"
+		case it.FocusDay == today:
+			place = "Today"
+		}
+		if it.Kind == "ask" {
+			f.goal = it.Goal
+		}
+		for i, p := range places {
+			if p.name == place {
+				f.where = i
+			}
+		}
 	}
 	f.focus()
 	return f
 }
 
-func (f *form) last() int {
-	if places[f.where].name == "Goal" {
-		return fGoal
+// fields are the ones this place has, in order.
+func (f *form) fields() []int {
+	switch places[f.where].name {
+	case "Goal":
+		return []int{fTitle, fBody, fWhere, fGoal}
+	case "FYI":
+		return []int{fTitle, fBody, fWhere}
 	}
-	return fWhere
+	return []int{fTitle, fBody, fWhere, fWho, fDue}
 }
 
 func (f *form) focus() {
-	f.title.Blur()
-	f.body.Blur()
-	f.goal.Blur()
-	switch f.field {
-	case fTitle:
-		f.title.Focus()
-	case fBody:
-		f.body.Focus()
-	case fGoal:
-		f.goal.Focus()
+	for i := range f.in {
+		f.in[i].Blur()
+	}
+	if f.field != fWhere {
+		f.in[f.field].Focus()
+		f.in[f.field].CursorEnd()
 	}
 }
 
-// item is what the form would create; ok is false, with f.err set, when something is missing.
+// parseDue reads a date the way a person types it: 2026-03-14, today, tomorrow, +3, or a weekday (the next one).
+func parseDue(s, today string) (string, error) {
+	s = strings.ToLower(strings.TrimSpace(s))
+	t, _ := time.Parse("2006-01-02", today)
+	if _, err := time.Parse("2006-01-02", s); s == "" || err == nil {
+		return s, nil
+	}
+	if n, err := strconv.Atoi(strings.TrimPrefix(s, "+")); err == nil && strings.HasPrefix(s, "+") {
+		return t.AddDate(0, 0, n).Format("2006-01-02"), nil
+	}
+	for i := 0; i <= 7; i++ {
+		d := t.AddDate(0, 0, i)
+		day := strings.ToLower(d.Weekday().String())
+		if (i == 0 && s == "today") || (i == 1 && s == "tomorrow") || (i > 0 && len(s) >= 3 && strings.HasPrefix(day, s)) {
+			return d.Format("2006-01-02"), nil
+		}
+	}
+	return "", errors.New("A date like 2026-03-14, fri, tomorrow or +3. Empty for none.")
+}
+
+// item is what the form holds; ok is false, with f.err set, when something is missing or wrong.
 func (f *form) item() (it store.Item, ok bool) {
-	it = store.Item{Source: "me", Kind: "ask", Title: strings.TrimSpace(f.title.Value()), Body: strings.TrimSpace(f.body.Value())}
-	if it.Title == "" {
-		f.err, f.field = "A title is needed.", fTitle
+	val := func(i int) string { return strings.TrimSpace(f.in[i].Value()) }
+	fail := func(field int, msg string) (store.Item, bool) {
+		f.err, f.field = msg, field
 		f.focus()
 		return it, false
 	}
-	switch places[f.where].name {
-	case "Today":
-		it.Focus = true
+	it = store.Item{ID: f.id, Source: "me", Kind: "ask", Title: val(fTitle), Body: val(fBody)}
+	if it.Title == "" {
+		return fail(fTitle, "A title is needed.")
+	}
+	switch place := places[f.where].name; place {
 	case "Goal":
-		it.Kind, it.Goal = "moved", strings.TrimSpace(f.goal.Value())
-		if it.Goal == "" {
-			f.err, f.field = "Name the goal it sits under.", fGoal
-			f.focus()
-			return it, false
+		if it.Kind, it.Goal = "moved", val(fGoal); it.Goal == "" {
+			return fail(fGoal, "Name the goal it sits under.")
 		}
 	case "FYI":
 		it.Kind = "fyi"
+	default:
+		due, err := parseDue(val(fDue), f.today)
+		if err != nil {
+			return fail(fDue, err.Error())
+		}
+		it.Goal, it.Who, it.Due, it.Focus = f.goal, val(fWho), due, place == "Today"
+		it.Promised = place == "Promised" || (place == "Today" && f.promised)
 	}
 	return it, true
 }
 
-// update handles one key; done is true when the dialog should close, and it is non-nil when there is something to create.
+// update handles one key; done is true when the dialog should close, and it is non-nil when there is something to save.
 func (f *form) update(msg tea.KeyMsg) (it *store.Item, done bool) {
 	f.err = ""
+	fields := f.fields()
 	move := func(by int) {
-		n := f.last() + 1
-		f.field = (f.field + by + n) % n
+		at := 0
+		for i, id := range fields {
+			if id == f.field {
+				at = i
+			}
+		}
+		f.field = fields[(at+by+len(fields))%len(fields)]
 		f.focus()
 	}
 	switch k := msg.String(); {
 	case k == "esc" || k == "ctrl+c":
 		return nil, true
-	case k == "ctrl+s" || (k == "enter" && f.field == f.last()):
+	case k == "ctrl+s" || (k == "enter" && f.field == fields[len(fields)-1]):
 		if made, ok := f.item(); ok {
 			return &made, true
 		}
@@ -114,23 +182,13 @@ func (f *form) update(msg tea.KeyMsg) (it *store.Item, done bool) {
 		f.where = (f.where + len(places) - 1) % len(places)
 	case f.field == fWhere && (k == "right" || k == "l" || k == " "):
 		f.where = (f.where + 1) % len(places)
-	case f.field == fTitle:
-		f.title, _ = f.title.Update(msg)
-	case f.field == fBody:
-		f.body, _ = f.body.Update(msg)
-	case f.field == fGoal:
-		f.goal, _ = f.goal.Update(msg)
+	case f.field != fWhere:
+		f.in[f.field], _ = f.in[f.field].Update(msg)
 	}
 	return nil, false
 }
 
 func (f *form) view() string {
-	label := func(field int, s string) string {
-		if f.field == field {
-			return fg("later").Bold(true).Render("› " + s)
-		}
-		return dim.Render("  " + s)
-	}
 	var choice []string
 	for i, p := range places {
 		if i == f.where {
@@ -139,15 +197,22 @@ func (f *form) view() string {
 			choice = append(choice, dim.Render(" "+p.name+" "))
 		}
 	}
-	b := []string{bold.Render("New item"), "",
-		label(fTitle, "Title"), "  " + f.title.View(), "",
-		label(fBody, "Description"), "  " + f.body.View(), "",
-		label(fWhere, "Where it sits"), "  " + strings.Join(choice, " ") + "  " + dim.Render(places[f.where].hint)}
-	if f.last() == fGoal {
-		b = append(b, "", label(fGoal, "Goal"), "  "+f.goal.View())
+	b := []string{bold.Render(map[bool]string{true: "New item", false: "Edit item"}[f.id == 0])}
+	for _, id := range f.fields() {
+		label := dim.Render("  " + labels[id])
+		if f.field == id {
+			label = fg("later").Bold(true).Render("› " + labels[id])
+		}
+		value := "  " + f.in[id].View()
+		if id == fWhere {
+			value = "  " + strings.Join(choice, " ")
+			b = append(b, "", label, value, "  "+dim.Render(places[f.where].hint))
+			continue
+		}
+		b = append(b, "", label, value)
 	}
 	b = append(b, "", fg("today").Render(f.err),
-		hints("tab", "next", "←/→", "where", "enter", "next, then create", "esc", "cancel"))
+		hints("tab", "next", "←/→", "where", "enter", "next, then save", "ctrl+s", "save now", "esc", "cancel"))
 	return box("later", b)
 }
 

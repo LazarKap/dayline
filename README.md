@@ -19,6 +19,7 @@ anything?" in your head is the expensive part. dayline keeps it on one short scr
 |---|---|---|
 | 🟥 | **Today** | At most five things you owe today. A focus lasts one day. |
 | 🟦 | **Goals** | One card per goal: the latest movement, with the earlier open ones listed under it. |
+| 🩷 | **Promised** | What you owe to someone, but not today. With a due date it moves into Today by itself on that day. Folded. |
 | 🟧 | **Later** | Every other open ask, folded away until you want it. |
 | ⬜ | **FYI** | Things worth knowing that need nothing from you. Folded. |
 | 🟪 | **Corrections** | What you told it was wrong, and what it changed. |
@@ -53,14 +54,14 @@ dayline add < examples/demo.json
 |---|---|
 | `j` `k` / arrows, `g` `G` | Move |
 | `enter` | Show or hide an item's detail, or a folded section |
-| `tab` | Show or hide Later and FYI together |
+| `tab` | Show or hide Promised, Later and FYI together |
 | `d` | Done |
 | `f` | Focus today, or back to Later |
 | `x` | Drop (not doing it); asks you to confirm |
 | `u` | Undo the last done or drop |
-| `e` | Edit the title |
+| `e` | Edit the item: title, description, where it sits, who it is owed to, due date |
 | `c` | Tell the AI what is wrong with this item |
-| `n` | New item: title, description, and where it sits (Today, Later, a goal, FYI) |
+| `n` | New item: title, description, where it sits (Today, Promised, Later, a goal, FYI), who, due date |
 | `o` | Open the item's link |
 | `r` `q` | Reload, quit (it also reloads every 15 seconds) |
 
@@ -83,6 +84,9 @@ JSON
 
 - `kind` is `ask` (you owe something), `moved` (something changed on a goal) or `fyi`.
 - `focus: true` puts an ask in Today. Keep it to five.
+- `promised: true` marks an ask as owed to someone (name them in `who`): it waits under Promised, not Later.
+  `due: "YYYY-MM-DD"` moves an ask into Today by itself from that day, until it is closed or the date is changed.
+  In the list, the due field also takes `fri`, `tomorrow` or `+3`.
 - `ref` makes the call repeatable: the same `source` and `ref` updates the item and never duplicates it.
   An item you closed stays closed when it is sent again.
 - Nothing disappears overnight: every open item comes back the next day, marked with its age, until you close
@@ -124,7 +128,7 @@ and mark them with `dayline synced ID`; `dayline corrections unsynced` lists the
 | `dayline synced ID...` | Mark corrections whose facts were saved |
 
 An action is `{"op": "done"｜"drop"｜"reopen"｜"focus"｜"unfocus", "id": N}`,
-`{"op": "update", "id": N, "fields": {"title"｜"body"｜"goal"｜"who"｜"url"｜"kind": ...}}` or
+`{"op": "update", "id": N, "fields": {"title"｜"body"｜"goal"｜"who"｜"url"｜"kind"｜"due"｜"promised": ...}}` or
 `{"op": "create", "fields": {"kind": ..., "title": ...}}`.
 
 ## Where things live

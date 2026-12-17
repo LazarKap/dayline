@@ -6,6 +6,7 @@
   {"source": "calendar", "kind": "ask", "title": "Write three questions for tomorrow's design review", "ref": "demo-3", "focus": true},
   {"source": "notes", "kind": "ask", "title": "Renew the staging certificate", "goal": "reliability", "ref": "demo-4"},
   {"source": "email", "kind": "ask", "title": "Send the expense report", "ref": "demo-5"},
+  {"source": "meeting", "kind": "ask", "title": "Send Dana the rollout plan", "who": "Dana", "ref": "demo-11", "promised": true},
   {"source": "wiki", "kind": "moved", "goal": "launch", "title": "Pricing page copy was approved", "who": "Dana", "ref": "demo-6"},
   {"source": "slack", "kind": "moved", "goal": "launch", "title": "Legal signed off on the terms", "who": "Omar", "ref": "demo-7"},
   {"source": "github", "kind": "moved", "goal": "reliability", "title": "Error budget alert was merged", "who": "Priya", "ref": "demo-8",
