@@ -45,7 +45,7 @@ type model struct {
 func newModel(st *store.Store, cfg config.Config, day string) model {
 	in := textinput.New()
 	in.CharLimit = 500
-	m := model{st: st, cfg: cfg, day: day, fold: map[string]bool{"promised": true, "later": true, "fyi": true}, opened: map[int64]bool{}, input: in}
+	m := model{st: st, cfg: cfg, day: day, fold: map[string]bool{"promised": true, "later": true, "fyi": true, "done": true}, opened: map[int64]bool{}, input: in}
 	m.reload()
 	return m
 }
@@ -213,6 +213,17 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			m.form = newForm(goals, store.Today(), it)
 			return m, nil
+		case it != nil && it.State != "open": // a card under Done: it can only be read or put back
+			switch k {
+			case "u", "d":
+				m.change("reopen", it.ID)
+			case "enter", " ":
+				m.opened[it.ID] = !m.opened[it.ID]
+			case "o":
+				if it.URL != "" {
+					openURL(it.URL)
+				}
+			}
 		case k == "u" && len(m.undo) > 0:
 			m.change("reopen", m.undo[len(m.undo)-1]...)
 			m.undo = m.undo[:len(m.undo)-1]
@@ -322,7 +333,9 @@ func (m model) View() string {
 		status = " " + fg("today").Render(ansi.Truncate(m.err.Error(), m.w-2, "…"))
 	}
 	foot := hints("j/k", "move", "n", "new", "enter", "show/hide", "u", "undo", "q", "quit")
-	if len(entries) > 0 && entries[m.sel].item != nil {
+	if len(entries) > 0 && entries[m.sel].item != nil && entries[m.sel].item.State != "open" {
+		foot = hints("u", "put it back", "enter", "detail", "o", "open", "j/k", "move", "q", "quit")
+	} else if len(entries) > 0 && entries[m.sel].item != nil {
 		e, focus := entries[m.sel], []string{}
 		if e.item.Kind == "ask" {
 			focus = []string{"f", map[bool]string{true: "not today", false: "focus today"}[e.tone == "today"]}

@@ -10,7 +10,7 @@ import (
 
 var (
 	tones = map[string]lipgloss.Color{"today": "#ef4444", "goals": "#3b82f6", "promised": "#ec4899", "later": "#f59e0b",
-		"fyi": "#6b7280", "corr": "#8b5cf6", "ok": "#10b981"}
+		"fyi": "#6b7280", "corr": "#8b5cf6", "ok": "#10b981", "done": "#10b981"}
 	bold    = lipgloss.NewStyle().Bold(true)
 	dim     = lipgloss.NewStyle().Foreground(lipgloss.Color("#6b7280"))
 	soft    = lipgloss.NewStyle().Foreground(lipgloss.Color("#9ca3af"))

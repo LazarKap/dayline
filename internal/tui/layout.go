@@ -50,6 +50,14 @@ func (m model) build() ([]row, []entry) {
 		}
 		put(titleStyle, it.Title)
 		meta := []string{pill.Render(it.Source)}
+		if it.State != "open" {
+			when, _ := time.Parse("2006-01-02 15:04:05", it.ClosedAt)
+			label := it.State
+			if !when.IsZero() {
+				label += " " + when.Format("Mon 2 Jan 15:04")
+			}
+			meta = append(meta, fg("done").Render(label))
+		}
 		if it.Who != "" {
 			meta = append(meta, soft.Render(it.Who))
 		}
@@ -135,7 +143,8 @@ func (m model) build() ([]row, []entry) {
 	for _, sec := range []struct {
 		key, title string
 		items      []store.Item
-	}{{"promised", "PROMISED", m.v.Promised}, {"later", "LATER", m.v.Later}, {"fyi", "FYI", m.v.FYI}} {
+	}{{"promised", "PROMISED", m.v.Promised}, {"later", "LATER", m.v.Later}, {"fyi", "FYI", m.v.FYI},
+		{"done", "DONE", m.v.Done}} {
 		if heading(sec.key, sec.title, len(sec.items)) {
 			for _, it := range sec.items {
 				card(it, sec.key, nil)

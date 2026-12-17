@@ -22,6 +22,7 @@ anything?" in your head is the expensive part. dayline keeps it on one short scr
 | 🩷 | **Promised** | What you owe to someone, but not today. With a due date it moves into Today by itself on that day. Folded. |
 | 🟧 | **Later** | Every other open ask, folded away until you want it. |
 | ⬜ | **FYI** | Things worth knowing that need nothing from you. Folded. |
+| 🟩 | **Done** | The last 20 items you closed, newest first. `u` on one puts it back where it was. Folded. |
 | 🟪 | **Corrections** | What you told it was wrong, and what it changed. |
 
 ## Install
@@ -58,7 +59,7 @@ dayline add < examples/demo.json
 | `d` | Done |
 | `f` | Focus today, or back to Later |
 | `x` | Drop (not doing it); asks you to confirm |
-| `u` | Undo the last done or drop |
+| `u` | Undo the last done or drop. On an item under Done: put it back |
 | `e` | Edit the item: title, description, where it sits, who it is owed to, due date |
 | `c` | Tell the AI what is wrong with this item |
 | `n` | New item: title, description, where it sits (Today, Promised, Later, a goal, FYI), who, due date |

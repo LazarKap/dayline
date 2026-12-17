@@ -117,6 +117,14 @@ func TestPromised(t *testing.T) {
 	if v, _ = st.Day(d); titles(v.Promised) != "dated" || titles(v.Later) != "undated|chore" || v.Later[0].Due != "2026-01-03" {
 		t.Fatalf("after the edit: %+v", v)
 	}
+	st.Act([]Action{{Op: "done", ID: 3}, {Op: "drop", ID: 1}}, d)
+	if v, _ = st.Day(d); len(v.Done) != 2 || v.Done[0].ClosedAt == "" || titles(v.Later) != "" {
+		t.Fatalf("closed items are listed under Done: %+v", v)
+	}
+	st.Act([]Action{{Op: "reopen", ID: 1}}, d)
+	if v, _ = st.Day(d); titles(v.Done) != "chore" || titles(v.Later) != "undated" || v.Later[0].ClosedAt != "" {
+		t.Fatalf("a reopened item is back where it was: %+v", v)
+	}
 	if _, err := st.Act([]Action{{Op: "update", ID: 1, Fields: map[string]any{"due": "friday"}}}, d); err == nil {
 		t.Fatal("an update with a bad due date must fail")
 	}

@@ -51,7 +51,7 @@ func TestScreen(t *testing.T) {
 	if strings.Contains(screen, "old chore") || strings.Contains(screen, "owed to Sam") || strings.Contains(screen, "a note") || strings.Contains(screen, "the detail") {
 		t.Errorf("folded or closed text is showing:\n%s", screen)
 	}
-	if len(entries) != 7 { // three cards in Today, one goal card, three folded headings
+	if len(entries) != 7 { // three cards in Today, one goal card, three folded headings (Done is empty)
 		t.Errorf("entries: %d", len(entries))
 	}
 }

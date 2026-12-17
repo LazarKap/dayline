@@ -30,7 +30,8 @@ type Item struct {
 	FocusDay string `json:"focus_day,omitempty"`
 	Due      string `json:"due,omitempty"`      // YYYY-MM-DD: from that day on it sits in Today by itself
 	Promised bool   `json:"promised,omitempty"` // owed to someone: waits under Promised instead of Later
-	Focus    bool   `json:"focus,omitempty"`    // input only: put it in today's focus
+	ClosedAt string `json:"closed_at,omitempty"`
+	Focus    bool   `json:"focus,omitempty"` // input only: put it in today's focus
 }
 
 // Action is one change to the list; the TUI, the AI and agents all go through it.
@@ -65,6 +66,7 @@ type View struct {
 	Promised    []Item       `json:"promised"`
 	Later       []Item       `json:"later"`
 	FYI         []Item       `json:"fyi"`
+	Done        []Item       `json:"done"` // the last ones closed, newest first, so a slip can be put back
 	Closed      int          `json:"closed"`
 	Corrections []Correction `json:"corrections"`
 }
@@ -95,7 +97,7 @@ create table if not exists items(
 	goal text, title text not null, body text, who text, url text, ref text,
 	state text not null default 'open' check(state in ('open','done','dropped')),
 	created_at text not null default current_timestamp, focus_day text, due text,
-	promised integer not null default 0, unique(source, ref));
+	promised integer not null default 0, closed_at text, unique(source, ref));
 create table if not exists corrections(
 	id integer primary key, item_id integer not null references items(id), text text not null,
 	status text not null default 'pending' check(status in ('pending','applied','failed')),
@@ -114,7 +116,7 @@ func Open(path string) (*Store, error) {
 	if _, err := db.Exec("pragma busy_timeout=5000;" + schema); err != nil {
 		return nil, err
 	}
-	for _, col := range []string{"due text", "promised integer not null default 0"} {
+	for _, col := range []string{"due text", "promised integer not null default 0", "closed_at text"} {
 		db.Exec("alter table items add column " + col) // a file from before these columns gains them; otherwise it fails, harmlessly
 	}
 	return &Store{db}, nil
@@ -169,10 +171,13 @@ func upsert(q querier, items []Item, today string) error {
 }
 
 const cols = `id, day, source, kind, coalesce(goal,''), title, coalesce(body,''), coalesce(who,''),
-	coalesce(url,''), coalesce(ref,''), state, coalesce(focus_day,''), coalesce(due,''), promised`
+	coalesce(url,''), coalesce(ref,''), state, coalesce(focus_day,''), coalesce(due,''), promised, coalesce(closed_at,'')`
 
 func items(q querier, where string, args ...any) ([]Item, error) {
-	rows, err := q.Query("select "+cols+" from items where "+where+" order by goal is null, goal, day, id", args...)
+	if !strings.Contains(where, " order by ") {
+		where += " order by goal is null, goal, day, id"
+	}
+	rows, err := q.Query("select "+cols+" from items where "+where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -181,7 +186,7 @@ func items(q querier, where string, args ...any) ([]Item, error) {
 	for rows.Next() {
 		var it Item
 		if err := rows.Scan(&it.ID, &it.Day, &it.Source, &it.Kind, &it.Goal, &it.Title, &it.Body, &it.Who,
-			&it.URL, &it.Ref, &it.State, &it.FocusDay, &it.Due, &it.Promised); err != nil {
+			&it.URL, &it.Ref, &it.State, &it.FocusDay, &it.Due, &it.Promised, &it.ClosedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, it)
@@ -217,7 +222,8 @@ func act(q querier, actions []Action, today string) ([]string, error) {
 		switch a.Op {
 		case "done", "drop", "reopen":
 			state := map[string]string{"done": "done", "drop": "dropped", "reopen": "open"}[a.Op]
-			_, err = q.Exec("update items set state=? where id=?", state, a.ID)
+			_, err = q.Exec(`update items set state=?, closed_at=case when ?='open' then null else datetime('now','localtime') end
+				where id=?`, state, state, a.ID)
 		case "focus":
 			_, err = q.Exec("update items set focus_day=? where id=?", today, a.ID)
 		case "unfocus":
@@ -307,6 +313,9 @@ func (s *Store) Day(day string) (v View, err error) {
 		}
 		g := &v.Goals[len(v.Goals)-1]
 		g.Items = append(g.Items, it)
+	}
+	if v.Done, err = items(s.db, "state<>'open' order by closed_at is null, closed_at desc, id desc limit 20"); err != nil {
+		return
 	}
 	if err = s.db.QueryRow("select count(*) from items where state<>'open'").Scan(&v.Closed); err != nil {
 		return

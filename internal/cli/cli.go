@@ -25,7 +25,7 @@ For agents and scripts (JSON on stdin/stdout):
   dayline add                   stdin: [{source, kind, title, body?, who?, url?, ref?, goal?, day?, focus?, promised?, due?}]
                                 kind: ask | moved | fyi. Same (source, ref) updates, never duplicates.
                                 promised: owed to someone. due: YYYY-MM-DD, moves it into Today on that day.
-  dayline day [YYYY-MM-DD]      the day as JSON: today, goals, promised, later, fyi, corrections
+  dayline day [YYYY-MM-DD]      the day as JSON: today, goals, promised, later, fyi, done, corrections
   dayline done|drop|reopen|focus|unfocus ID...
   dayline correct ID TEXT       same as pressing c on an item
   dayline corrections [pending|unsynced]
