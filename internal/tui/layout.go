@@ -17,6 +17,8 @@ type entry struct {
 	fold string      // heading of a folded section
 }
 
+const maxAlso = 3
+
 type row struct {
 	text  string
 	entry int // -1: not part of a selectable entry
@@ -67,6 +69,10 @@ func (m model) build() ([]row, []entry) {
 			meta = append(meta, dim.Render(mark+" detail"))
 		}
 		add(n, bar+ansi.Truncate(strings.Join(meta, " "), lw-3, "…"))
+		if extra := len(also) - maxAlso; extra > 0 { // a goal card lists its newest earlier movements only
+			also = also[extra:]
+			put(dim, fmt.Sprintf("· %d earlier, still open", extra))
+		}
 		for _, o := range also {
 			put(dim, "· "+o.Title)
 		}

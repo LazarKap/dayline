@@ -18,7 +18,7 @@ anything?" in your head is the expensive part. dayline keeps it on one short scr
 | | Section | What it holds |
 |---|---|---|
 | 🟥 | **Today** | At most five things you owe today. A focus lasts one day. |
-| 🟦 | **Goals** | One card per goal, when something moved on it. |
+| 🟦 | **Goals** | One card per goal: the latest movement, with the earlier open ones listed under it. |
 | 🟧 | **Later** | Every other open ask, folded away until you want it. |
 | ⬜ | **FYI** | Things worth knowing that need nothing from you. Folded. |
 | 🟪 | **Corrections** | What you told it was wrong, and what it changed. |
@@ -85,7 +85,8 @@ JSON
 - `focus: true` puts an ask in Today. Keep it to five.
 - `ref` makes the call repeatable: the same `source` and `ref` updates the item and never duplicates it.
   An item you closed stays closed when it is sent again.
-- An open ask comes back every day, marked with its age, until you close it.
+- Nothing disappears overnight: every open item comes back the next day, marked with its age, until you close
+  it. Only the focus expires, so Today starts empty and yesterday's focus items wait under Later.
 
 A prompt that works well for the morning run: *"Read my mentions, direct messages and yesterday's notes.
 Send every open ask, anything that moved on my goals, and the rest as fyi to `dayline add`. Put at most

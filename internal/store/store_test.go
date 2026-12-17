@@ -77,6 +77,10 @@ func TestStore(t *testing.T) {
 	if len(unsynced) != 2 || len(v.Today) != 0 || v.Corrections[0].By != "agent" {
 		t.Fatalf("agent apply: %d unsynced, today %d", len(unsynced), len(v.Today))
 	}
+	next, _ := st.Day("2026-01-03") // the next day: open items carry over, only the focus expires
+	if len(next.Today) != 0 || len(next.Goals) != 1 || len(next.Goals[0].Items) != 2 || titles(next.FYI) != "a note" {
+		t.Fatalf("carry-over: %+v", next)
+	}
 	if _, err := st.Correct(999, "x", d, nil); err == nil {
 		t.Fatal("a correction on a missing item must fail")
 	}

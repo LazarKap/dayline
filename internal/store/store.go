@@ -241,6 +241,7 @@ func (s *Store) Act(actions []Action, today string) (done []string, err error) {
 }
 
 // Day is the screen: focus items, one group per goal, the folded rest, recent corrections.
+// Everything open stays until it is closed: items from earlier days carry over, and only the focus expires.
 func (s *Store) Day(day string) (v View, err error) {
 	v.Day = day
 	if v.Today, err = items(s.db, "state='open' and kind='ask' and focus_day=?", day); err != nil {
@@ -249,10 +250,10 @@ func (s *Store) Day(day string) (v View, err error) {
 	if v.Later, err = items(s.db, "state='open' and kind='ask' and day<=? and coalesce(focus_day,'')<>?", day, day); err != nil {
 		return
 	}
-	if v.FYI, err = items(s.db, "state='open' and kind='fyi' and day=?", day); err != nil {
+	if v.FYI, err = items(s.db, "state='open' and kind='fyi' and day<=?", day); err != nil {
 		return
 	}
-	moved, err := items(s.db, "state='open' and kind='moved' and day=?", day)
+	moved, err := items(s.db, "state='open' and kind='moved' and day<=?", day)
 	if err != nil {
 		return
 	}
