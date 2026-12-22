@@ -38,6 +38,8 @@ type model struct {
 	input   textinput.Model
 	mode    string // "", tell
 	sending bool
+	inbox   bool     // the Inbox screen is showing: new items, one key each
+	isel    int      // selection on the Inbox screen
 	form    *form    // the "new item" and "edit item" dialog, when open
 	confirm *confirm // the "drop?" dialog, when open
 }
@@ -47,6 +49,7 @@ func newModel(st *store.Store, cfg config.Config, day string) model {
 	in.CharLimit = 500
 	m := model{st: st, cfg: cfg, day: day, fold: map[string]bool{"promised": true, "later": true, "fyi": true, "done": true}, opened: map[int64]bool{}, input: in}
 	m.reload()
+	m.inbox = len(m.v.Inbox) > 0
 	return m
 }
 
@@ -74,6 +77,10 @@ func (m model) leftWidth() int {
 
 // settle keeps the selection in range and the selected entry on screen.
 func (m *model) settle() []entry {
+	m.isel = max(0, min(m.isel, len(m.v.Inbox)-1))
+	if len(m.v.Inbox) == 0 { // after the last one it is the normal list
+		m.inbox = false
+	}
 	rows, entries := m.build()
 	if m.sel >= len(entries) {
 		m.sel = len(entries) - 1
@@ -180,6 +187,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.mode != "" {
 			return m.typing(msg)
 		}
+		if m.inbox {
+			return m.inboxKey(msg.String())
+		}
 		entries := m.settle()
 		var e entry
 		if len(entries) > 0 {
@@ -203,6 +213,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.fold["promised"], m.fold["later"], m.fold["fyi"] = !open, !open, !open
 		case k == "r":
 			m.reload()
+		case k == "i" && len(m.v.Inbox) > 0:
+			m.inbox, m.isel = true, 0
 		case k == "n" || (k == "e" && it != nil):
 			var goals []string
 			for _, g := range m.v.Goals {
@@ -303,6 +315,9 @@ func (m model) View() string {
 	if m.confirm != nil {
 		return lipgloss.Place(m.w, m.h, lipgloss.Center, lipgloss.Center, m.confirm.view())
 	}
+	if m.inbox {
+		return m.inboxView()
+	}
 	rows, entries := m.build()
 	lw, body := m.leftWidth(), m.h-4
 	side := m.side(46)
@@ -315,6 +330,9 @@ func (m model) View() string {
 	ai := pill.Render("AI off · corrections wait for an agent")
 	if m.cfg.APIKey != "" {
 		ai = badge("ok", "AI on · "+m.cfg.Model)
+	}
+	if n := len(m.v.Inbox); n > 0 {
+		ai = badge("corr", fmt.Sprint("i · inbox ", n)) + " " + ai
 	}
 	out := []string{fit(" "+bold.Render("day")+fg("later").Bold(true).Render("line")+"  "+
 		pill.Render(d.Format("Monday 2 January"))+" "+ai+" "+dim.Render(fmt.Sprint(m.v.Closed, " closed")), m.w), ""}

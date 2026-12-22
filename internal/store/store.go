@@ -66,7 +66,8 @@ type View struct {
 	Promised    []Item       `json:"promised"`
 	Later       []Item       `json:"later"`
 	FYI         []Item       `json:"fyi"`
-	Done        []Item       `json:"done"` // the last ones closed, newest first, so a slip can be put back
+	Inbox       []Item       `json:"inbox"` // new and not yet placed by the person, newest first
+	Done        []Item       `json:"done"`  // the last ones closed, newest first, so a slip can be put back
 	Closed      int          `json:"closed"`
 	Corrections []Correction `json:"corrections"`
 }
@@ -97,7 +98,7 @@ create table if not exists items(
 	goal text, title text not null, body text, who text, url text, ref text,
 	state text not null default 'open' check(state in ('open','done','dropped')),
 	created_at text not null default current_timestamp, focus_day text, due text,
-	promised integer not null default 0, closed_at text, unique(source, ref));
+	promised integer not null default 0, closed_at text, triaged integer not null default 1, unique(source, ref));
 create table if not exists corrections(
 	id integer primary key, item_id integer not null references items(id), text text not null,
 	status text not null default 'pending' check(status in ('pending','applied','failed')),
@@ -116,7 +117,8 @@ func Open(path string) (*Store, error) {
 	if _, err := db.Exec("pragma busy_timeout=5000;" + schema); err != nil {
 		return nil, err
 	}
-	for _, col := range []string{"due text", "promised integer not null default 0", "closed_at text"} {
+	for _, col := range []string{"due text", "promised integer not null default 0", "closed_at text",
+		"triaged integer not null default 1"} { // every row from before the inbox counts as triaged
 		db.Exec("alter table items add column " + col) // a file from before these columns gains them; otherwise it fails, harmlessly
 	}
 	return &Store{db}, nil
@@ -141,8 +143,8 @@ func badDue(due string) bool {
 	return due != "" && err != nil
 }
 
-// upsert: a re-sent item (same source and ref) keeps its first day and its state; text is refreshed.
-func upsert(q querier, items []Item, today string) error {
+// upsert: a re-sent item (same source and ref) keeps its first day, its state and whether it was triaged; text is refreshed.
+func upsert(q querier, items []Item, today string, triaged bool) error {
 	for _, it := range items {
 		if !kinds[it.Kind] || it.Title == "" || it.Source == "" {
 			return fmt.Errorf("bad item (need source, title, kind ask|moved|fyi): %+v", it)
@@ -157,12 +159,13 @@ func upsert(q querier, items []Item, today string) error {
 		if it.Focus {
 			focus = today
 		}
-		_, err := q.Exec(`insert into items(day, source, kind, goal, title, body, who, url, ref, focus_day, due, promised)
-			values(?,?,?,nullif(?,''),?,nullif(?,''),nullif(?,''),nullif(?,''),nullif(?,''),nullif(?,''),nullif(?,''),?)
+		_, err := q.Exec(`insert into items(day, source, kind, goal, title, body, who, url, ref, focus_day, due, promised, triaged)
+			values(?,?,?,nullif(?,''),?,nullif(?,''),nullif(?,''),nullif(?,''),nullif(?,''),nullif(?,''),nullif(?,''),?,?)
 			on conflict(source, ref) do update set kind=excluded.kind, goal=excluded.goal, title=excluded.title,
 			body=excluded.body, who=excluded.who, url=excluded.url, focus_day=coalesce(excluded.focus_day, focus_day),
 			due=coalesce(excluded.due, due), promised=max(promised, excluded.promised)`,
-			day, it.Source, it.Kind, it.Goal, it.Title, it.Body, it.Who, it.URL, it.Ref, focus, it.Due, it.Promised)
+			day, it.Source, it.Kind, it.Goal, it.Title, it.Body, it.Who, it.URL, it.Ref, focus, it.Due, it.Promised,
+			triaged || it.Kind == "moved") // a goal movement is on the first screen already
 		if err != nil {
 			return err
 		}
@@ -208,7 +211,7 @@ func act(q querier, actions []Action, today string) ([]string, error) {
 			if it.Source == "" {
 				it.Source = "correction"
 			}
-			if err := upsert(q, []Item{it}, today); err != nil {
+			if err := upsert(q, []Item{it}, today, true); err != nil {
 				return nil, err
 			}
 			done = append(done, "created: "+it.Title)
@@ -254,6 +257,9 @@ func act(q querier, actions []Action, today string) ([]string, error) {
 		default:
 			return nil, fmt.Errorf("unknown op: %q", a.Op)
 		}
+		if err == nil { // whatever was done to it, the person or an agent has placed it
+			_, err = q.Exec("update items set triaged=1 where id=?", a.ID)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -262,8 +268,55 @@ func act(q querier, actions []Action, today string) ([]string, error) {
 	return done, nil
 }
 
+// Add stores items the person made: they are where he put them.
 func (s *Store) Add(list []Item, today string) error {
-	return s.tx(func(tx *sql.Tx) error { return upsert(tx, list, today) })
+	return s.tx(func(tx *sql.Tx) error { return upsert(tx, list, today, true) })
+}
+
+// Collect stores items an agent found: new ones wait in the inbox until the person places them.
+func (s *Store) Collect(list []Item, today string) error {
+	return s.tx(func(tx *sql.Tx) error { return upsert(tx, list, today, false) })
+}
+
+const inToday = "(coalesce(focus_day,'')=? or (coalesce(due,'')<>'' and due<=?))"
+
+// MaxFocus is how many asks Today holds.
+const MaxFocus = 5
+
+// Triage places an inbox item: focus, later, promised, fyi, drop or done.
+func (s *Store) Triage(id int64, choice, today string) error {
+	set := func(fields map[string]any, op string) []Action {
+		return []Action{{Op: "update", ID: id, Fields: fields}, {Op: op, ID: id}}
+	}
+	var actions []Action
+	switch choice {
+	case "focus":
+		actions = set(map[string]any{"kind": "ask"}, "focus")
+	case "later":
+		actions = set(map[string]any{"kind": "ask", "promised": false}, "unfocus")
+	case "promised":
+		actions = set(map[string]any{"kind": "ask", "promised": true}, "unfocus")
+	case "fyi":
+		actions = set(map[string]any{"kind": "fyi"}, "unfocus")
+	case "drop", "done":
+		actions = []Action{{Op: choice, ID: id}}
+	default:
+		return fmt.Errorf("unknown choice %q (focus, later, promised, fyi, drop, done)", choice)
+	}
+	return s.tx(func(tx *sql.Tx) error {
+		if choice == "focus" {
+			var n int
+			if err := tx.QueryRow("select count(*) from items where state='open' and kind='ask' and id<>? and "+inToday,
+				id, today, today).Scan(&n); err != nil {
+				return err
+			}
+			if n >= MaxFocus {
+				return fmt.Errorf("Today already holds %d. Choose later or promised, or take one out of Today first.", n)
+			}
+		}
+		_, err := act(tx, actions, today)
+		return err
+	})
 }
 
 func (s *Store) Act(actions []Action, today string) (done []string, err error) {
@@ -275,7 +328,6 @@ func (s *Store) Act(actions []Action, today string) (done []string, err error) {
 // Everything open stays until it is closed: items from earlier days carry over, and only the focus expires.
 // An ask is in Today when it is in that day's focus or its due date has come.
 func (s *Store) Day(day string) (v View, err error) {
-	const inToday = "(coalesce(focus_day,'')=? or (coalesce(due,'')<>'' and due<=?))"
 	v.Day, v.Promised, v.Later = day, []Item{}, []Item{}
 	if v.Today, err = items(s.db, "state='open' and kind='ask' and "+inToday, day, day); err != nil {
 		return
@@ -313,6 +365,9 @@ func (s *Store) Day(day string) (v View, err error) {
 		}
 		g := &v.Goals[len(v.Goals)-1]
 		g.Items = append(g.Items, it)
+	}
+	if v.Inbox, err = items(s.db, "state='open' and triaged=0 and day<=? order by id desc", day); err != nil {
+		return
 	}
 	if v.Done, err = items(s.db, "state<>'open' order by closed_at is null, closed_at desc, id desc limit 20"); err != nil {
 		return

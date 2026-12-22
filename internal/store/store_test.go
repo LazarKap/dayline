@@ -1,7 +1,9 @@
 package store
 
 import (
+	"database/sql"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -127,5 +129,78 @@ func TestPromised(t *testing.T) {
 	}
 	if _, err := st.Act([]Action{{Op: "update", ID: 1, Fields: map[string]any{"due": "friday"}}}, d); err == nil {
 		t.Fatal("an update with a bad due date must fail")
+	}
+}
+
+func TestInbox(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "t.db")
+	old, err := sql.Open("sqlite", path) // a file from before the inbox: its rows must survive and count as triaged
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.Exec(`create table items(id integer primary key, day text not null, source text not null,
+		kind text not null, goal text, title text not null, body text, who text, url text, ref text,
+		state text not null default 'open', created_at text not null default current_timestamp, focus_day text, due text,
+		promised integer not null default 0, closed_at text, unique(source, ref));
+		insert into items(day, source, kind, title, ref) values('2026-01-01','s','ask','from before','old')`); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := "2026-01-02"
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	v, err := st.Day(d)
+	must(err)
+	if titles(v.Later) != "from before" || len(v.Inbox) != 0 {
+		t.Fatalf("migrated file: %+v", v)
+	}
+	must(st.Collect([]Item{
+		{Source: "s", Kind: "ask", Title: "from before, reworded", Ref: "old"},
+		{Source: "s", Kind: "ask", Title: "new ask", Ref: "a", Who: "Sam"},
+		{Source: "s", Kind: "fyi", Title: "new note", Ref: "f"},
+		{Source: "s", Kind: "ask", Title: "dated", Ref: "b", Due: d},
+		{Source: "s", Kind: "moved", Goal: "g", Title: "movement", Ref: "m"}}, d))
+	must(st.Add([]Item{{Source: "me", Kind: "ask", Title: "typed by hand"}}, d))
+	v, _ = st.Day(d)
+	if titles(v.Inbox) != "dated|new note|new ask" || titles(v.Today) != "dated" { // newest first; a due item is in Today anyway
+		t.Fatalf("inbox after collect: %q today %q", titles(v.Inbox), titles(v.Today))
+	}
+	must(st.Triage(3, "promised", d))                                                     // the fyi turns into a promise
+	must(st.Triage(2, "fyi", d))                                                          // the ask turns into an fyi
+	must(st.Collect([]Item{{Source: "s", Kind: "fyi", Title: "new note!", Ref: "f"}}, d)) // re-sent: text refreshed, not untriaged
+	v, _ = st.Day(d)
+	if titles(v.Inbox) != "dated" || titles(v.FYI) != "new ask|new note!" || titles(v.Promised) != "" {
+		t.Fatalf("after triage and re-send: inbox %q fyi %q promised %q", titles(v.Inbox), titles(v.FYI), titles(v.Promised))
+	}
+	must(st.Triage(3, "promised", d))
+	must(st.Triage(4, "later", d)) // it is due, so it stays in Today, and leaves the inbox
+	if v, _ = st.Day(d); len(v.Inbox) != 0 || titles(v.Promised) != "new note!" || titles(v.Today) != "dated" {
+		t.Fatalf("inbox emptied: %+v", v)
+	}
+	for i := 0; i < MaxFocus; i++ { // Today holds five: dated, plus four of these
+		must(st.Collect([]Item{{Source: "s", Kind: "ask", Title: "n", Ref: fmt.Sprint("n", i)}}, d))
+		v, _ = st.Day(d)
+		err = st.Triage(v.Inbox[0].ID, "focus", d)
+		if full := i == MaxFocus-1; (err != nil) != full {
+			t.Fatalf("focus %d: %v", i, err)
+		}
+	}
+	if v, _ = st.Day(d); len(v.Today) != MaxFocus || len(v.Inbox) != 1 {
+		t.Fatalf("a refused focus leaves the item in the inbox: today %d inbox %d", len(v.Today), len(v.Inbox))
+	}
+	must(st.Triage(v.Inbox[0].ID, "drop", d))
+	if st.Triage(1, "soon", d) == nil || st.Triage(999, "later", d) == nil {
+		t.Fatal("an unknown choice or item must fail")
+	}
+	if v, _ = st.Day(d); len(v.Inbox) != 0 || len(v.Done) != 1 {
+		t.Fatalf("dropped: %+v", v)
 	}
 }

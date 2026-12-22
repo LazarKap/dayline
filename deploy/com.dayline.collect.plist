@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- `make schedule-install` fills in __HOME__ and __BIN__ and loads this. launchd runs a missed 07:00 on wake. -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.dayline.collect</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>__BIN__/dayline</string>
+		<string>collect</string>
+	</array>
+	<key>StartCalendarInterval</key>
+	<dict>
+		<key>Hour</key>
+		<integer>7</integer>
+		<key>Minute</key>
+		<integer>0</integer>
+	</dict>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>__BIN__:__HOME__/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+	</dict>
+	<key>StandardOutPath</key>
+	<string>__HOME__/.local/state/dayline/collect.log</string>
+	<key>StandardErrorPath</key>
+	<string>__HOME__/.local/state/dayline/collect.log</string>
+</dict>
+</plist>

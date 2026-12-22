@@ -17,6 +17,7 @@ anything?" in your head is the expensive part. dayline keeps it on one short scr
 
 | | Section | What it holds |
 |---|---|---|
+| 🟪 | **Inbox** | What your agent found since you last looked. It opens first when it is not empty: one key places each item. |
 | 🟥 | **Today** | At most five things you owe today. A focus lasts one day. |
 | 🟦 | **Goals** | One card per goal: the latest movement, with the earlier open ones listed under it. |
 | 🩷 | **Promised** | What you owe to someone, but not today. With a due date it moves into Today by itself on that day. Folded. |
@@ -65,6 +66,10 @@ dayline add < examples/demo.json
 | `n` | New item: title, description, where it sits (Today, Promised, Later, a goal, FYI), who, due date |
 | `o` | Open the item's link |
 | `r` `q` | Reload, quit (it also reloads every 15 seconds) |
+| `i` | Back to the Inbox, while it has items |
+
+On the Inbox screen: `f` focus today, `l` later, `p` promised, `i` FYI, `d` done, `x` drop, `esc` skip to the list.
+Today holds five; when it is full, `f` says so and the item stays in the Inbox.
 
 ## How it gets filled
 
@@ -84,6 +89,9 @@ JSON
 ```
 
 - `kind` is `ask` (you owe something), `moved` (something changed on a goal) or `fyi`.
+- A new ask or fyi is untriaged: it waits in the Inbox until you place it, or an agent does with
+  `dayline triage ID focus|later|promised|fyi|drop|done`. `dayline inbox` lists them. Sending an item again
+  never puts it back in the Inbox.
 - `focus: true` puts an ask in Today. Keep it to five.
 - `promised: true` marks an ask as owed to someone (name them in `who`): it waits under Promised, not Later.
   `due: "YYYY-MM-DD"` moves an ask into Today by itself from that day, until it is closed or the date is changed.
@@ -96,6 +104,16 @@ JSON
 A prompt that works well for the morning run: *"Read my mentions, direct messages and yesterday's notes.
 Send every open ask, anything that moved on my goals, and the rest as fyi to `dayline add`. Put at most
 five asks that are due today in focus."*
+
+### Every morning, unattended
+
+`dayline collect` starts Claude Code headless (`claude -p`) with your prompt, `~/.config/dayline/collect.md`. The
+run can only read: `~/.config/dayline/collect.allow` names the one folder it may read files in and the tools it may
+call, and everything else is refused (don't-ask permission mode, `--restricted`, no settings files loaded, no
+write tools). Start from the examples in `deploy/`.
+
+On macOS, `make schedule-install` runs it every day at 07:00 through launchd (a missed run happens on wake) and
+`make schedule-remove` takes it out. Output goes to `~/.local/state/dayline/collect.log`.
 
 ## Corrections
 
@@ -120,7 +138,11 @@ and mark them with `dayline synced ID`; `dayline corrections unsynced` lists the
 |---|---|
 | `dayline [YYYY-MM-DD]` | Open the list, today or another day |
 | `dayline setup` | Run the setup again |
-| `dayline add` | Items as a JSON array on stdin |
+| `dayline add [JSON]` | Items as a JSON array on stdin, or as one argument |
+| `dayline inbox` | The untriaged items, as text |
+| `dayline triage ID focus｜later｜promised｜fyi｜drop｜done` | Place an inbox item, same as the keys |
+| `dayline export [--out PATH]` | The live list as markdown: today, due, promised, in progress, carry forward, recently done |
+| `dayline collect [FILE]` | Run the collection prompt headless, read-only |
 | `dayline day [YYYY-MM-DD]` | The whole day as JSON |
 | `dayline done｜drop｜reopen｜focus｜unfocus ID...` | Change items |
 | `dayline correct ID TEXT` | Same as `c` in the list |
@@ -161,11 +183,12 @@ make build     # ./dayline
 |---|---|
 | `cmd/dayline` | The entry point |
 | `internal/cli` | Command line: the list for people, JSON commands for agents |
-| `internal/tui` | The list (`list.go`, `layout.go`, `styles.go`) and the first-run setup (`wizard.go`) |
+| `internal/tui` | The list (`list.go`, `layout.go`, `styles.go`), the Inbox (`inbox.go`) and the first-run setup (`wizard.go`) |
 | `internal/store` | SQLite: items, corrections and the actions that change them |
 | `internal/ai` | The correction step on OpenRouter |
 | `internal/config` | Config file and paths |
 | `examples/` | Sample items |
+| `deploy/` | The 07:00 run: launchd plist, example prompt and allow list |
 | `docs/` | README screenshots |
 
 Built with [Bubble Tea](https://github.com/charmbracelet/bubbletea),

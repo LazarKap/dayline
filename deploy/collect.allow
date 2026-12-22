@@ -1,0 +1,42 @@
+# What `dayline collect` may use. Copy to ~/.config/dayline/collect.allow and adjust.
+# Everything not listed is refused. Keep it to reading: nothing here can post, send, comment or edit.
+
+# The one folder it may read files in (your notes). Without this line it reads no files.
+folder ~/notes
+
+# dayline itself
+Bash(dayline help:*)
+Bash(dayline day:*)
+Bash(dayline inbox:*)
+Bash(dayline add:*)
+Bash(dayline done:*)
+
+# claude.ai Slack connector: read and search
+mcp__claude_ai_Slack__slack_read_channel
+mcp__claude_ai_Slack__slack_read_thread
+mcp__claude_ai_Slack__slack_read_user_profile
+mcp__claude_ai_Slack__slack_list_user_channels
+mcp__claude_ai_Slack__slack_search_channels
+mcp__claude_ai_Slack__slack_search_users
+mcp__claude_ai_Slack__slack_search_public
+mcp__claude_ai_Slack__slack_search_public_and_private
+
+# claude.ai Atlassian connector: read and search
+mcp__claude_ai_Atlassian__getAccessibleAtlassianResources
+mcp__claude_ai_Atlassian__atlassianUserInfo
+mcp__claude_ai_Atlassian__search
+mcp__claude_ai_Atlassian__searchConfluenceUsingCql
+mcp__claude_ai_Atlassian__getConfluencePage
+mcp__claude_ai_Atlassian__getConfluencePageDescendants
+mcp__claude_ai_Atlassian__getConfluencePageFooterComments
+mcp__claude_ai_Atlassian__getConfluencePageInlineComments
+mcp__claude_ai_Atlassian__getConfluenceCommentChildren
+mcp__claude_ai_Atlassian__getPagesInConfluenceSpace
+mcp__claude_ai_Atlassian__searchJiraIssuesUsingJql
+mcp__claude_ai_Atlassian__getJiraIssue
+
+# claude.ai Granola connector: read and search
+mcp__claude_ai_Granola__search_meetings
+mcp__claude_ai_Granola__get_meetings
+mcp__claude_ai_Granola__search_transcripts
+mcp__claude_ai_Granola__get_meeting_transcript

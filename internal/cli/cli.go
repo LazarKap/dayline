@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"regexp"
 	"strconv"
@@ -22,9 +23,16 @@ const usage = `dayline — a daily focus list in the terminal
   dayline setup                 run the setup again (API key, model)
 
 For agents and scripts (JSON on stdin/stdout):
-  dayline add                   stdin: [{source, kind, title, body?, who?, url?, ref?, goal?, day?, focus?, promised?, due?}]
+  dayline add [JSON]            stdin, or one argument: [{source, kind, title, body?, who?, url?, ref?, goal?, day?, focus?, promised?, due?}]
                                 kind: ask | moved | fyi. Same (source, ref) updates, never duplicates.
                                 promised: owed to someone. due: YYYY-MM-DD, moves it into Today on that day.
+                                A new ask or fyi waits in the inbox until it is triaged.
+  dayline inbox                 the untriaged items, as text
+  dayline triage ID focus|later|promised|fyi|drop|done
+                                same as the keys on the Inbox screen
+  dayline export [--out PATH]   the live list as markdown: today, due, promised, in progress, carry forward, done
+  dayline collect [FILE]        run Claude Code headless with the prompt in the config folder's collect.md (or FILE),
+                                allowed only the folder and tools listed in collect.allow; see deploy/
   dayline day [YYYY-MM-DD]      the day as JSON: today, goals, promised, later, fyi, done, corrections
   dayline done|drop|reopen|focus|unfocus ID...
   dayline correct ID TEXT       same as pressing c on an item
@@ -71,6 +79,8 @@ func Run(args []string) error {
 	case "setup":
 		_, _, err := tui.RunWizard()
 		return err
+	case "collect":
+		return collect(args)
 	}
 	cfg, found := config.Load()
 	if cmd == "" || isDay.MatchString(cmd) {
@@ -97,10 +107,14 @@ func Run(args []string) error {
 	switch cmd {
 	case "add":
 		var list []store.Item
-		if err := json.NewDecoder(os.Stdin).Decode(&list); err != nil {
+		var in io.Reader = os.Stdin
+		if len(args) > 0 { // the array as one argument, for callers that cannot pipe
+			in = strings.NewReader(args[0])
+		}
+		if err := json.NewDecoder(in).Decode(&list); err != nil {
 			return fmt.Errorf("stdin is not a JSON array of items: %v", err)
 		}
-		if err := st.Add(list, store.Today()); err != nil {
+		if err := st.Collect(list, store.Today()); err != nil {
 			return err
 		}
 		fmt.Printf("%d item(s) stored\n", len(list))
@@ -114,6 +128,46 @@ func Run(args []string) error {
 			return err
 		}
 		return printJSON(v)
+	case "inbox":
+		v, err := st.Day(store.Today())
+		if err != nil {
+			return err
+		}
+		for _, it := range v.Inbox {
+			if it.Who != "" {
+				it.Title = it.Who + ": " + it.Title
+			}
+			if it.Due != "" {
+				it.Source += ", due " + it.Due
+			}
+			fmt.Printf("#%d  %s  %s  (%s)\n", it.ID, it.Kind, it.Title, it.Source)
+		}
+		if len(v.Inbox) == 0 {
+			fmt.Println("inbox is empty")
+		}
+	case "triage":
+		if len(args) != 2 {
+			return errors.New("usage: dayline triage ID focus|later|promised|fyi|drop|done")
+		}
+		list, err := ids(args[:1])
+		if err != nil {
+			return err
+		}
+		if err := st.Triage(list[0], args[1], store.Today()); err != nil {
+			return err
+		}
+		fmt.Printf("#%d: %s\n", list[0], args[1])
+	case "export":
+		v, err := st.Day(store.Today())
+		if err != nil {
+			return err
+		}
+		if len(args) == 2 && args[0] == "--out" {
+			return os.WriteFile(args[1], []byte(export(v)), 0o644)
+		} else if len(args) > 0 {
+			return errors.New("usage: dayline export [--out PATH]")
+		}
+		fmt.Print(export(v))
 	case "done", "drop", "reopen", "focus", "unfocus":
 		list, err := ids(args)
 		if err != nil {

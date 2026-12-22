@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/LazarKap/dayline/internal/config"
@@ -112,5 +113,53 @@ func TestForm(t *testing.T) {
 	if want := (store.Item{ID: 7, Source: "me", Kind: "ask", Title: "review", Goal: "launch", Who: "Jo", Due: "2026-01-03", Promised: true}); !ok ||
 		places[e.where].name != "Promised" || got != want {
 		t.Fatalf("edit: %s %+v ok=%v", places[e.where].name, got, ok)
+	}
+}
+
+func TestInboxScreen(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := store.Today() // the keys act on the real today
+	if err := st.Collect([]store.Item{
+		{Source: "slack", Kind: "ask", Title: "reply to Sam", Ref: "a", Who: "Sam"},
+		{Source: "wiki", Kind: "fyi", Title: "page changed", Ref: "b"}}, d); err != nil {
+		t.Fatal(err)
+	}
+	var tm tea.Model = newModel(st, config.Config{}, d)
+	press := func(keys ...string) model {
+		for _, k := range keys {
+			tm, _ = tm.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)})
+		}
+		return tm.(model)
+	}
+	tm, _ = tm.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	screen := ansi.Strip(tm.View())
+	for _, want := range []string{"INBOX 2 new", "page changed", "reply to Sam", "Sam", "slack", "f focus today"} {
+		if !strings.Contains(screen, want) {
+			t.Errorf("inbox lacks %q:\n%s", want, screen)
+		}
+	}
+	if strings.Contains(screen, "TODAY") || strings.Index(screen, "page changed") > strings.Index(screen, "reply to Sam") {
+		t.Errorf("the inbox shows only new items, newest first:\n%s", screen)
+	}
+	m := press("i", "f") // the note is fyi; the ask goes to Today, and the list is back
+	if m.inbox || len(m.v.Inbox) != 0 || len(m.v.Today) != 1 || len(m.v.FYI) != 1 || !strings.Contains(ansi.Strip(m.View()), "TODAY") {
+		t.Fatalf("after the last item: inbox=%v %+v", m.inbox, m.v)
+	}
+	for i := 0; i < store.MaxFocus; i++ {
+		st.Add([]store.Item{{Source: "me", Kind: "ask", Title: "x", Focus: true}}, d)
+	}
+	st.Collect([]store.Item{{Source: "slack", Kind: "ask", Title: "one more", Ref: "c"}}, d)
+	tm = newModel(st, config.Config{}, d)
+	tm, _ = tm.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	m = press("f")
+	if screen = ansi.Strip(m.View()); !m.inbox || len(m.v.Inbox) != 1 || !strings.Contains(screen, "Today already holds") ||
+		!strings.Contains(screen, "Today is full") {
+		t.Fatalf("a full Today must say so and keep the item:\n%s", screen)
+	}
+	if m = press("l"); m.inbox || len(m.v.Later) != 1 {
+		t.Fatalf("later: %+v", m.v)
 	}
 }
