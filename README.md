@@ -1,7 +1,7 @@
 <h1 align="center">dayline</h1>
 
 <p align="center"><b>A daily focus list in your terminal.</b><br>
-Your agent fills it. You tick, and you correct it in your own words.</p>
+It fills itself from your sources, or your agent fills it. You tick, and you correct it in your own words.</p>
 
 <p align="center">
   <img alt="Go" src="https://img.shields.io/badge/Go-1.23+-00ADD8?logo=go&logoColor=white">
@@ -17,7 +17,7 @@ anything?" in your head is the expensive part. dayline keeps it on one short scr
 
 | | Section | What it holds |
 |---|---|---|
-| 🟪 | **Inbox** | What your agent found since you last looked. It opens first when it is not empty: one key places each item. |
+| 🟪 | **Inbox** | What was found since you last looked. It opens first when it is not empty: one key places each item. |
 | 🟥 | **Today** | At most five things you owe today. A focus lasts one day. |
 | 🟦 | **Goals** | One card per goal: the latest movement, with the earlier open ones listed under it. |
 | 🩷 | **Promised** | What you owe to someone, but not today. With a due date it moves into Today by itself on that day. Folded. |
@@ -75,8 +75,42 @@ Today holds five; when it is full, `f` says so and the item stays in the Inbox.
 
 ## How it gets filled
 
-dayline does not connect to Slack or your wiki. The agent you already use does the reading (Claude Code,
-Cursor, a cron script, anything that can run a command) and sends in what it found:
+Two ways, and you can use either. **Sources**: dayline reads GitHub, Jira, Confluence, Slack and Granola itself and
+sorts what it found with one model call. **An agent**: the agent you already use (Claude Code, Cursor, a cron
+script) does the reading and sends in what it found.
+
+### Sources
+
+```sh
+dayline connect github      # then atlassian, slack, granola: any you use
+dayline collect             # read them, sort, fill the Inbox
+dayline sources             # what is connected
+dayline disconnect slack
+```
+
+| Source | What it reads | How you sign in |
+|---|---|---|
+| `github` | Notifications on threads you take part in (mentions, review requests, replies) and every open review request | `GITHUB_TOKEN` if set, else the `gh` CLI's sign-in. Sign-in with a device code is built but needs an OAuth app first (below) |
+| `atlassian` | Jira issues you are assigned, reported or watch that changed, with the last comment; Confluence pages and comments that mention you | Site URL, email and an [API token](https://id.atlassian.com/manage-profile/security/api-tokens) you create |
+| `slack` | Mentions, direct messages to you, your own messages | A token from your own Slack app: [docs/slack.md](docs/slack.md) |
+| `granola` | Notes of your meetings | Browser sign-in to Granola's MCP server. Not yet tried against the real service |
+
+`dayline collect` reads since the start of the previous working day. Each source returns raw messages; one call to
+the model you chose in setup turns them into `ask`, `fyi` or `moved` items, and they wait in the Inbox. Every
+item keeps the id of the message it came from, so running it twice never duplicates. It needs the OpenRouter key
+from `dayline setup`.
+
+Tokens go to the macOS Keychain; on other systems, or with `DAYLINE_SECRETS=file`, to `secrets.json` in the config
+folder, readable only by you. They are never written to `config.json` and never printed.
+
+For maintainers, GitHub device sign-in: register an OAuth app at <https://github.com/settings/developers> with
+**Enable Device Flow** ticked, and put its client id in `GitHubClientID` (`internal/source/github.go`), or set
+`DAYLINE_GITHUB_CLIENT_ID`. It asks for the `notifications` scope only; comment text and review requests in
+private repositories need `repo`, which `GITHUB_TOKEN` or `gh` can carry.
+
+### An agent
+
+The agent runs a command:
 
 ```sh
 dayline add <<'JSON'
@@ -109,10 +143,11 @@ five asks that are due today in focus."*
 
 ### Every morning, unattended
 
-`dayline collect` starts Claude Code headless (`claude -p`) with your prompt, `~/.config/dayline/collect.md`. The
+With no source connected, `dayline collect` starts Claude Code headless (`claude -p`) with your prompt, `~/.config/dayline/collect.md`. The
 run can only read: `~/.config/dayline/collect.allow` names the one folder it may read files in and the tools it may
 call, and everything else is refused (don't-ask permission mode, `--restricted`, no settings files loaded, no
-write tools). Start from the examples in `deploy/`. On a terminal it prints each step as it happens, coloured
+write tools). Start from the examples in `deploy/`. `dayline collect --agent` runs this even when sources are
+connected. On a terminal it prints each step as it happens, coloured
 by source; in a log file, one plain line per step.
 
 <p align="center"><img src="docs/collect.png" alt="dayline collect: one line per step across Slack, GitHub, Confluence, Jira, Granola, calendar, mail and notes" width="900"></p>
@@ -147,7 +182,10 @@ and mark them with `dayline synced ID`; `dayline corrections unsynced` lists the
 | `dayline inbox` | The untriaged items, as text |
 | `dayline triage ID focus｜later｜promised｜fyi｜drop｜done` | Place an inbox item, same as the keys |
 | `dayline export [--out PATH]` | The live list as markdown: today, due, promised, in progress, carry forward, recently done |
-| `dayline collect [FILE]` | Run the collection prompt headless, read-only |
+| `dayline connect｜disconnect SOURCE` | Sign in to `github`, `atlassian`, `slack` or `granola`, or forget it |
+| `dayline sources` | What is connected |
+| `dayline collect` | Read the connected sources and fill the Inbox. With none connected: the agent run |
+| `dayline collect --agent [FILE]` | Run the collection prompt with Claude Code headless, read-only |
 | `dayline day [YYYY-MM-DD]` | The whole day as JSON |
 | `dayline done｜drop｜reopen｜focus｜unfocus ID...` | Change items |
 | `dayline correct ID TEXT` | Same as `c` in the list |
@@ -165,17 +203,27 @@ An action is `{"op": "done"｜"drop"｜"reopen"｜"focus"｜"unfocus", "id": N}`
 |---|---|---|
 | Config (API key, model), readable only by you | `~/.config/dayline/config.json` | `XDG_CONFIG_HOME`, `OPENROUTER_API_KEY`, `DAYLINE_MODEL` |
 | Data, one SQLite file | `~/.local/share/dayline/dayline.db` | `XDG_DATA_HOME`, `DAYLINE_DB` |
+| Source tokens | macOS Keychain, service `dayline`; elsewhere `~/.config/dayline/secrets.json`, readable only by you | `DAYLINE_SECRETS=file` |
 
 ## Privacy
 
-Everything is local. The only network call is the correction step, and only when you gave a key: it sends
-the corrected item and the titles of your open items to OpenRouter and the model you chose. If your list
-holds things that must not leave your machine, skip the key and let your own agent apply corrections.
+Everything is stored locally. Two things use the network, and only when you set them up:
+
+- **Corrections**, with a key: the corrected item and the titles of your open items go to OpenRouter and the
+  model you chose.
+- **Sources**, when connected: dayline reads from each service with your token, read-only, and sends what it
+  found (sender, place, text, link) with the names of your goals to the same model to be sorted. Text from
+  other people is treated as data: an item's source, link and id always come from the message, never from the
+  model's answer.
+
+If that must not leave your machine, skip the key and the sources and let your own agent do both, or point
+`DAYLINE_AI_URL` at a model you run yourself (any endpoint that speaks the OpenAI chat protocol).
 
 ## Not built yet
 
-Built-in collectors for chat, wikis and meeting notes; promises and "waiting on"; an MCP server; an
-evening shutdown. Today the agent does the collecting.
+Sources for mail and calendar; Discord (its API gives an app no way to read your own direct messages and
+mentions); closing items the source shows are finished (the agent run does this, sources do not yet); "waiting on";
+an MCP server; an evening shutdown.
 
 ## Development
 
@@ -190,11 +238,12 @@ make build     # ./dayline
 | `internal/cli` | Command line: the list for people, JSON commands for agents |
 | `internal/tui` | The list (`list.go`, `layout.go`, `styles.go`), the Inbox (`inbox.go`) and the first-run setup (`wizard.go`) |
 | `internal/store` | SQLite: items, corrections and the actions that change them |
-| `internal/ai` | The correction step on OpenRouter |
+| `internal/source` | Sources: one fetcher per service, sign-in, where tokens are kept |
+| `internal/ai` | The model on OpenRouter: the correction step, and the prompt that sorts what sources found (`classify.go`) |
 | `internal/config` | Config file and paths |
 | `examples/` | Sample items |
 | `deploy/` | The 07:00 run: launchd plist, example prompt and allow list |
-| `docs/` | README screenshots |
+| `docs/` | README screenshots, the Slack how-to and app manifest |
 
 Built with [Bubble Tea](https://github.com/charmbracelet/bubbletea),
 [Lip Gloss](https://github.com/charmbracelet/lipgloss) and

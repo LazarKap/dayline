@@ -1,0 +1,13 @@
+# Slack app for dayline. In https://api.slack.com/apps choose "Create New App", "From a manifest", and paste this.
+# One user scope, read-only, no bot user: the app can search what you can already see and nothing else.
+display_information:
+  name: dayline
+  description: Reads your mentions and direct messages into your own dayline list. Read-only.
+oauth_config:
+  scopes:
+    user:
+      - search:read
+settings:
+  org_deploy_enabled: false
+  socket_mode_enabled: false
+  token_rotation_enabled: false
