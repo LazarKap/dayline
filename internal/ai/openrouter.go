@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -29,24 +30,46 @@ If the correction is unclear, change nothing and ask one question in reply.`
 
 // OpenRouter returns nil without a key: corrections then wait for an agent.
 func OpenRouter(cfg config.Config) store.AIFunc {
-	if cfg.APIKey == "" {
+	chat := Chat(cfg)
+	if chat == nil {
 		return nil
 	}
 	return func(payload any) (r store.Reply, err error) {
 		user, _ := json.Marshal(payload)
-		body, _ := json.Marshal(map[string]any{"model": cfg.Model, "temperature": 0, "messages": []map[string]string{
-			{"role": "system", "content": prompt}, {"role": "user", "content": string(user)}}})
-		req, _ := http.NewRequest("POST", "https://openrouter.ai/api/v1/chat/completions", bytes.NewReader(body))
-		req.Header.Set("Authorization", "Bearer "+cfg.APIKey)
-		req.Header.Set("Content-Type", "application/json")
-		res, err := (&http.Client{Timeout: 60 * time.Second}).Do(req)
+		text, err := chat(prompt, string(user))
 		if err != nil {
 			return r, err
+		}
+		return r, json.Unmarshal([]byte(text), &r)
+	}
+}
+
+// Model answers one system and user message with the JSON object in its reply.
+type Model func(system, user string) (string, error)
+
+// Chat is the model on OpenRouter, or on any endpoint that speaks the same protocol (DAYLINE_AI_URL). Nil without a key.
+func Chat(cfg config.Config) Model {
+	if cfg.APIKey == "" {
+		return nil
+	}
+	endpoint := "https://openrouter.ai/api/v1/chat/completions"
+	if u := os.Getenv("DAYLINE_AI_URL"); u != "" {
+		endpoint = u
+	}
+	return func(system, user string) (string, error) {
+		body, _ := json.Marshal(map[string]any{"model": cfg.Model, "temperature": 0, "messages": []map[string]string{
+			{"role": "system", "content": system}, {"role": "user", "content": user}}})
+		req, _ := http.NewRequest("POST", endpoint, bytes.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+cfg.APIKey)
+		req.Header.Set("Content-Type", "application/json")
+		res, err := (&http.Client{Timeout: 120 * time.Second}).Do(req)
+		if err != nil {
+			return "", err
 		}
 		defer res.Body.Close()
 		raw, _ := io.ReadAll(res.Body)
 		if res.StatusCode != 200 {
-			return r, fmt.Errorf("openrouter %d: %.200s", res.StatusCode, raw)
+			return "", fmt.Errorf("openrouter %d: %.200s", res.StatusCode, raw)
 		}
 		var out struct {
 			Choices []struct {
@@ -54,13 +77,13 @@ func OpenRouter(cfg config.Config) store.AIFunc {
 			} `json:"choices"`
 		}
 		if err := json.Unmarshal(raw, &out); err != nil || len(out.Choices) == 0 {
-			return r, fmt.Errorf("openrouter: no answer in %.200s", raw)
+			return "", fmt.Errorf("openrouter: no answer in %.200s", raw)
 		}
 		text := out.Choices[0].Message.Content // models wrap JSON in prose or fences: take the outer braces
 		i, j := strings.Index(text, "{"), strings.LastIndex(text, "}")
 		if i < 0 || j < i {
-			return r, fmt.Errorf("the model did not answer with JSON: %.200s", text)
+			return "", fmt.Errorf("the model did not answer with JSON: %.200s", text)
 		}
-		return r, json.Unmarshal([]byte(text[i:j+1]), &r)
+		return text[i : j+1], nil
 	}
 }

@@ -120,33 +120,75 @@ func toolStep(name string, in map[string]any) step {
 
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
-// showProgress prints the run as it happens. On a terminal: coloured steps and a spinner with the time so far.
+// progress prints a run as it happens. On a terminal: coloured steps and a spinner with the time so far.
 // Anywhere else (the 07:00 job's log file): one plain timestamped line per step.
-func showProgress(r io.Reader, w *os.File) (final step) {
+type progress struct {
+	w     *os.File
+	tty   bool
+	mu    sync.Mutex
+	start time.Time
+	n     int
+	now   string
+	stop  chan struct{}
+}
+
+func newProgress(w *os.File, now string) *progress {
 	fi, _ := w.Stat()
-	tty := fi != nil && fi.Mode()&os.ModeCharDevice != 0
-	start, n, now := time.Now(), 0, "starting, connecting to Slack, Confluence and Granola"
-	var mu sync.Mutex
-	stop := make(chan struct{})
+	p := &progress{w: w, tty: fi != nil && fi.Mode()&os.ModeCharDevice != 0, start: time.Now(), now: now, stop: make(chan struct{})}
 	dim := lipgloss.NewStyle().Foreground(lipgloss.Color("#6b7280"))
-	if tty {
+	if p.tty {
 		fmt.Fprintln(w, lipgloss.NewStyle().Bold(true).Render("dayline collect")+dim.Render("  read-only: nothing is posted or sent"))
 		go func() {
 			frames := []rune("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏")
 			for i := 0; ; i++ {
 				select {
-				case <-stop:
+				case <-p.stop:
 					return
 				case <-time.After(120 * time.Millisecond):
-					mu.Lock()
+					p.mu.Lock()
 					line := fmt.Sprintf("%c %s · %d step(s) · %s", frames[i%len(frames)],
-						time.Since(start).Round(time.Second), n, now)
+						time.Since(p.start).Round(time.Second), p.n, p.now)
 					fmt.Fprint(w, "\r\033[K"+dim.Render(ansi.Truncate(line, 100, "…")))
-					mu.Unlock()
+					p.mu.Unlock()
 				}
 			}
 		}()
 	}
+	return p
+}
+
+func (p *progress) step(s step) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.n++
+	p.now = s.Source + " " + s.Detail
+	switch {
+	case !p.tty:
+		fmt.Fprintln(p.w, time.Now().Format("15:04:05"), s.Source, s.Detail)
+	case s.Failed:
+		fmt.Fprintln(p.w, "\r\033[K"+lipgloss.NewStyle().Foreground(lipgloss.Color("#ef4444")).Render("✗ "+ansi.Truncate(s.Detail, 100, "…")))
+	default:
+		c, ok := sourceColor[s.Source]
+		if !ok {
+			c = "#9ca3af"
+		}
+		dot := lipgloss.NewStyle().Bold(true).Foreground(c).Render(fmt.Sprintf("● %-10s", ansi.Truncate(s.Source, 10, "")))
+		fmt.Fprintln(p.w, "\r\033[K"+dot+" "+ansi.Truncate(s.Detail, 86, "…"))
+	}
+}
+
+func (p *progress) close() {
+	close(p.stop)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.tty {
+		fmt.Fprint(p.w, "\r\033[K")
+	}
+}
+
+// showProgress prints the agent run from its stream-json output and returns its last line.
+func showProgress(r io.Reader, w *os.File) (final step) {
+	p := newProgress(w, "starting, connecting to Slack, Confluence and Granola")
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 1<<20), 64<<20) // tool results can be large
 	for sc.Scan() {
@@ -155,30 +197,9 @@ func showProgress(r io.Reader, w *os.File) (final step) {
 				final = s
 				continue
 			}
-			mu.Lock()
-			n++
-			now = s.Source + " " + s.Detail
-			switch {
-			case !tty:
-				fmt.Fprintln(w, time.Now().Format("15:04:05"), s.Source, s.Detail)
-			case s.Failed:
-				fmt.Fprintln(w, "\r\033[K"+lipgloss.NewStyle().Foreground(lipgloss.Color("#ef4444")).Render("✗ "+ansi.Truncate(s.Detail, 100, "…")))
-			default:
-				c, ok := sourceColor[s.Source]
-				if !ok {
-					c = "#9ca3af"
-				}
-				dot := lipgloss.NewStyle().Bold(true).Foreground(c).Render(fmt.Sprintf("● %-10s", ansi.Truncate(s.Source, 10, "")))
-				fmt.Fprintln(w, "\r\033[K"+dot+" "+ansi.Truncate(s.Detail, 86, "…"))
-			}
-			mu.Unlock()
+			p.step(s)
 		}
 	}
-	close(stop)
-	mu.Lock()
-	defer mu.Unlock()
-	if tty {
-		fmt.Fprint(w, "\r\033[K")
-	}
+	p.close()
 	return final
 }
