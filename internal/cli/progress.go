@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -23,8 +24,11 @@ type step struct {
 	Cost           float64
 }
 
+var camel = regexp.MustCompile(`([a-z])([A-Z])`)
+
 var sourceColor = map[string]lipgloss.Color{"Slack": "#8b5cf6", "Confluence": "#3b82f6", "Jira": "#3b82f6",
-	"Granola": "#ec4899", "notes": "#f59e0b", "dayline": "#10b981"}
+	"Granola": "#ec4899", "GitHub": "#22d3ee", "Gmail": "#ef4444", "Google Calendar": "#14b8a6", "notes": "#f59e0b",
+	"dayline": "#10b981"}
 
 // parseStep turns one stream-json line into the steps worth showing; other lines give none.
 func parseStep(line []byte) (out []step) {
@@ -93,13 +97,19 @@ func toolStep(name string, in map[string]any) step {
 		}
 		return step{Source: "notes", Detail: strings.ToLower(name) + " " + f}
 	}
-	src := "Confluence"
-	for _, s := range []string{"Slack", "Granola", "Jira"} {
-		if strings.Contains(name, s) {
-			src = s
-		}
+	// mcp__<server>__<tool>: the server names the source
+	src := strings.TrimPrefix(name[5:strings.LastIndex(name, "__")], "claude_ai_")
+	src = strings.ReplaceAll(src, "_", " ")
+	switch l := strings.ToLower(src); {
+	case strings.Contains(name, "Jira"):
+		src = "Jira"
+	case strings.Contains(l, "atlassian"):
+		src = "Confluence"
+	case l == "github":
+		src = "GitHub"
 	}
 	verb := name[strings.LastIndex(name, "__")+2:]
+	verb = camel.ReplaceAllString(verb, "$1 $2") // getConfluencePage -> get Confluence Page
 	verb = strings.ReplaceAll(strings.TrimPrefix(strings.ToLower(verb), "slack_"), "_", " ")
 	d := str("query", "keywords", "cql", "jql", "channel_id", "pageId", "meeting_ids", "meeting_id", "title")
 	if d != "" {
@@ -154,7 +164,11 @@ func showProgress(r io.Reader, w *os.File) (final step) {
 			case s.Failed:
 				fmt.Fprintln(w, "\r\033[K"+lipgloss.NewStyle().Foreground(lipgloss.Color("#ef4444")).Render("✗ "+ansi.Truncate(s.Detail, 100, "…")))
 			default:
-				dot := lipgloss.NewStyle().Bold(true).Foreground(sourceColor[s.Source]).Render(fmt.Sprintf("● %-10s", s.Source))
+				c, ok := sourceColor[s.Source]
+				if !ok {
+					c = "#9ca3af"
+				}
+				dot := lipgloss.NewStyle().Bold(true).Foreground(c).Render(fmt.Sprintf("● %-10s", ansi.Truncate(s.Source, 10, "")))
 				fmt.Fprintln(w, "\r\033[K"+dot+" "+ansi.Truncate(s.Detail, 86, "…"))
 			}
 			mu.Unlock()
