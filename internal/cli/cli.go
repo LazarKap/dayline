@@ -31,8 +31,18 @@ For agents and scripts (JSON on stdin/stdout):
   dayline triage ID focus|later|promised|fyi|drop|done
                                 same as the keys on the Inbox screen
   dayline export [--out PATH]   the live list as markdown: today, due, promised, in progress, carry forward, done
-  dayline collect [FILE]        run Claude Code headless with the prompt in the config folder's collect.md (or FILE),
-                                allowed only the folder and tools listed in collect.allow; see deploy/
+
+Collecting:
+  dayline connect github|atlassian|slack|granola
+                                sign in to a source; the token goes to the Keychain (macOS) or a file only you can read
+  dayline disconnect SOURCE     forget it
+  dayline sources               what is connected
+  dayline collect               read the connected sources, sort what they found with one model call, fill the inbox
+  dayline collect --agent [FILE]
+                                run Claude Code headless with the prompt in the config folder's collect.md (or FILE),
+                                allowed only the folder and tools listed in collect.allow; see deploy/.
+                                With no source connected, plain "dayline collect" does this.
+
   dayline day [YYYY-MM-DD]      the day as JSON: today, goals, promised, later, fyi, done, corrections
   dayline done|drop|reopen|focus|unfocus ID...
   dayline correct ID TEXT       same as pressing c on an item
@@ -40,7 +50,8 @@ For agents and scripts (JSON on stdin/stdout):
   dayline apply ID              stdin: {"reply", "actions": [...], "facts": [...]}; applies a pending correction
   dayline synced ID...          mark corrections whose facts you saved in your own notes
 
-Environment: DAYLINE_DB, OPENROUTER_API_KEY, DAYLINE_MODEL, XDG_CONFIG_HOME, XDG_DATA_HOME.`
+Environment: DAYLINE_DB, OPENROUTER_API_KEY, DAYLINE_MODEL, DAYLINE_AI_URL, DAYLINE_SECRETS=file, GITHUB_TOKEN,
+XDG_CONFIG_HOME, XDG_DATA_HOME.`
 
 func ids(args []string) ([]int64, error) {
 	var out []int64
@@ -81,6 +92,11 @@ func Run(args []string) error {
 		return err
 	case "collect":
 		return collect(args)
+	case "connect", "disconnect":
+		return connect(cmd, args)
+	case "sources":
+		sources()
+		return nil
 	}
 	cfg, found := config.Load()
 	if cmd == "" || isDay.MatchString(cmd) {
