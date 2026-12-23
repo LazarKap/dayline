@@ -10,7 +10,7 @@ Your agent fills it. You tick, and you correct it in your own words.</p>
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-8b5cf6">
 </p>
 
-<p align="center"><img src="docs/screen.svg" alt="dayline: Today, Goals, Later and FYI on the left, Corrections on the right" width="900"></p>
+<p align="center"><img src="docs/screen.png" alt="dayline: Today, Goals, Promised, Later and FYI on the left, Corrections on the right" width="900"></p>
 
 Work arrives in ten places: chat, pull requests, meetings, wikis, email. Keeping "do I owe anyone
 anything?" in your head is the expensive part. dayline keeps it on one short screen instead.
@@ -38,7 +38,7 @@ Or from a clone: `make install` (puts `dayline` in `$(go env GOPATH)/bin`). No C
 
 Run `dayline`. The first time, a short setup asks two things and then opens the list.
 
-<p align="center"><img src="docs/setup.svg" alt="dayline first-run setup" width="620"></p>
+<p align="center"><img src="docs/setup.png" alt="dayline first-run setup" width="900"></p>
 
 1. **OpenRouter API key** (optional). With a key, a correction you type is applied at once by a model
    and answered on screen. Without one, nothing leaves your machine and corrections wait for your agent.
@@ -70,6 +70,8 @@ dayline add < examples/demo.json
 
 On the Inbox screen: `f` focus today, `l` later, `p` promised, `i` FYI, `d` done, `x` drop, `esc` skip to the list.
 Today holds five; when it is full, `f` says so and the item stays in the Inbox.
+
+<p align="center"><img src="docs/inbox.png" alt="dayline Inbox: eight new items, one key places each" width="900"></p>
 
 ## How it gets filled
 
@@ -110,7 +112,10 @@ five asks that are due today in focus."*
 `dayline collect` starts Claude Code headless (`claude -p`) with your prompt, `~/.config/dayline/collect.md`. The
 run can only read: `~/.config/dayline/collect.allow` names the one folder it may read files in and the tools it may
 call, and everything else is refused (don't-ask permission mode, `--restricted`, no settings files loaded, no
-write tools). Start from the examples in `deploy/`.
+write tools). Start from the examples in `deploy/`. On a terminal it prints each step as it happens, coloured
+by source; in a log file, one plain line per step.
+
+<p align="center"><img src="docs/collect.png" alt="dayline collect: one line per step across Slack, GitHub, Confluence, Jira, Granola, calendar, mail and notes" width="900"></p>
 
 On macOS, `make schedule-install` runs it every day at 07:00 through launchd (a missed run happens on wake) and
 `make schedule-remove` takes it out. Output goes to `~/.local/state/dayline/collect.log`.
