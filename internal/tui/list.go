@@ -20,6 +20,7 @@ import (
 
 type (
 	tickMsg      time.Time
+	spinMsg      struct{}
 	correctedMsg struct{ err error }
 )
 
@@ -38,6 +39,7 @@ type model struct {
 	input   textinput.Model
 	mode    string // "", tell
 	sending bool
+	spin    int      // frames left of the refresh animation
 	inbox   bool     // the Inbox screen is showing: new items, one key each
 	isel    int      // selection on the Inbox screen
 	form    *form    // the "new item" and "edit item" dialog, when open
@@ -55,6 +57,10 @@ func newModel(st *store.Store, cfg config.Config, day string) model {
 
 func tick() tea.Cmd {
 	return tea.Tick(15*time.Second, func(t time.Time) tea.Msg { return tickMsg(t) })
+}
+
+func spinTick() tea.Cmd {
+	return tea.Tick(80*time.Millisecond, func(time.Time) tea.Msg { return spinMsg{} })
 }
 
 func (m model) Init() tea.Cmd { return tick() }
@@ -162,6 +168,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.reload()
 		m.settle()
 		return m, tick()
+	case spinMsg:
+		if m.spin--; m.spin > 0 {
+			return m, spinTick()
+		}
 	case correctedMsg:
 		m.sending, m.err = false, msg.err
 		m.reload()
@@ -213,6 +223,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.fold["promised"], m.fold["later"], m.fold["fyi"] = !open, !open, !open
 		case k == "r":
 			m.reload()
+			m.settle()
+			if m.spin == 0 {
+				m.spin = 10
+				return m, spinTick()
+			}
+			m.spin = 10
 		case k == "i" && len(m.v.Inbox) > 0:
 			m.inbox, m.isel = true, 0
 		case k == "n" || (k == "e" && it != nil):
@@ -349,17 +365,21 @@ func (m model) View() string {
 	status := ""
 	if m.err != nil {
 		status = " " + fg("today").Render(ansi.Truncate(m.err.Error(), m.w-2, "…"))
+	} else if m.spin > 3 {
+		status = " " + fg("corr").Bold(true).Render(string([]rune("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏")[m.spin%10])+" refreshing")
+	} else if m.spin > 0 {
+		status = " " + fg("corr").Bold(true).Render("✓ up to date")
 	}
-	foot := hints("j/k", "move", "n", "new", "enter", "show/hide", "u", "undo", "q", "quit")
+	foot := hints("j/k", "move", "n", "new", "enter", "show/hide", "u", "undo", "r", "refresh", "q", "quit")
 	if len(entries) > 0 && entries[m.sel].item != nil && entries[m.sel].item.State != "open" {
-		foot = hints("u", "put it back", "enter", "detail", "o", "open", "j/k", "move", "q", "quit")
+		foot = hints("u", "put it back", "enter", "detail", "o", "open", "j/k", "move", "r", "refresh", "q", "quit")
 	} else if len(entries) > 0 && entries[m.sel].item != nil {
 		e, focus := entries[m.sel], []string{}
 		if e.item.Kind == "ask" {
 			focus = []string{"f", map[bool]string{true: "not today", false: "focus today"}[e.tone == "today"]}
 		}
 		foot = hints(append(append([]string{"d", "done"}, focus...), "x", "drop", "c", "tell the AI", "e", "edit",
-			"enter", "detail", "o", "open", "n", "new", "u", "undo", "tab", "all", "q", "quit")...)
+			"enter", "detail", "o", "open", "n", "new", "u", "undo", "tab", "all", "r", "refresh", "q", "quit")...)
 	}
 	switch {
 	case m.mode != "":
